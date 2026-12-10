@@ -1,0 +1,59 @@
+name: Refresh USPS box data
+on:
+  schedule:
+    - cron: "17 9 */2 * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - name: Build 4-data.js from iandees/usps-collection-boxes
+        run: |
+          python - <<'PY'
+          import json,re,urllib.request,sys
+          BASE="https://raw.githubusercontent.com/iandees/usps-collection-boxes/master/data/"
+          def nyc(z):
+              try:z=int(z[:5])
+              except:return False
+              return (10001<=z<=10292 or 10301<=z<=10314 or 10451<=z<=10475 or z in(11004,11005)
+                      or 11101<=z<=11109 or 11201<=z<=11256 or 11351<=z<=11439 or 11691<=z<=11697)
+          def title(s):
+              s=s.title()
+              s=re.sub(r"\b(\d+)(St|Nd|Rd|Th)\b",lambda m:m.group(1)+m.group(2).lower(),s)
+              return s
+          rows=[];seen=set()
+          for p in ["100","101","102","103","104","110","111","112","113","114","115","116"]:
+              try:data=urllib.request.urlopen(BASE+p+".ndjson",timeout=60).read().decode()
+              except Exception as e:
+                  print("skip",p,e,file=sys.stderr);continue
+              for l in data.splitlines():
+                  if not l.strip():continue
+                  f=json.loads(l);pr=f["properties"];z=pr.get("addr:postcode","")
+                  if not nyc(z):continue
+                  k=f.get("id")
+                  if k in seen:continue
+                  seen.add(k)
+                  lon,lat=f["geometry"]["coordinates"]
+                  ct=pr.get("collection_times","") or ""
+                  bk=1 if pr.get("addr:city","").upper()=="BROOKLYN" or 11201<=int(z[:5])<=11256 else 0
+                  a=title(pr.get("addr:street_address","") or "")
+                  rows.append([round(lat,6),round(lon,6),0,ct,pr.get("ref","") or "",bk,a])
+          if len(rows)<3000:sys.exit("too few boxes, refusing to overwrite: %d"%len(rows))
+          boxes=[r[:6] for r in rows]
+          streets={str(i):[r[6],""] for i,r in enumerate(rows) if r[6]}
+          open("4-data.js","w").write("var BOXES="+json.dumps(boxes,separators=(",",":"))+";var STREETS="+json.dumps(streets,separators=(",",":"))+";")
+          print("nyc",len(rows),"brooklyn",sum(r[5] for r in rows))
+
+          PY
+      - name: Commit if changed
+        run: |
+          git config user.name "usps-map-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add 4-data.js
+          git diff --cached --quiet || (git commit -m "Refresh USPS box data" && git push)
