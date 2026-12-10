@@ -1,0 +1,166 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+<meta http-equiv="Pragma" content="no-cache">
+<meta http-equiv="Expires" content="0">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>USPS boxes NYC - TEST (clear streets)</title>
+<style>
+html,body,#map{margin:0;height:100%;overflow:hidden}
+body{font:15px/1.4 system-ui,-apple-system,sans-serif}
+.bar{position:absolute;z-index:1000;top:10px;left:10px;background:#fff;border:1px solid #111;border-radius:8px;padding:8px 12px;max-width:240px;font-size:14px;box-shadow:0 2px 8px rgba(0,0,0,.25)}
+.bar b{display:block}
+.badge{display:inline-block;background:#d9480f;color:#fff;border-radius:4px;padding:0 6px;font-size:11px;vertical-align:middle;margin-left:4px}
+.bar button{height:38px;border:1px solid #111;background:#fff;margin-top:6px;font-size:15px;padding:0 10px;border-radius:6px}
+.bar button.on{background:#111;color:#fff}
+.bar label{display:flex;align-items:center;gap:6px;padding:3px 0;font-size:14px}
+#follow{position:absolute;z-index:1000;bottom:24px;right:12px;height:56px;min-width:56px;border-radius:28px;border:1px solid #111;background:#fff;font-size:15px;padding:0 16px;box-shadow:0 2px 8px rgba(0,0,0,.3)}
+#follow.on{background:#1f4fd1;color:#fff;border-color:#1f4fd1}
+#note{position:absolute;z-index:1000;bottom:24px;left:12px;background:#fff;border:1px solid #111;border-radius:6px;padding:4px 8px;font-size:12px;display:none}
+.leaflet-popup-content{margin:10px 12px;font-size:15px}
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div class="bar"><b>USPS collection boxes <span class="badge">TEST</span></b><span id="cnt"></span><br>
+<button id="bk" class="on">Brooklyn</button> <button id="all">All NYC</button>
+<label><input type="checkbox" id="c0" checked><span style="color:#1f4fd1">&#9679;</span> USPS tagged</label>
+<label><input type="checkbox" id="c1" checked><span style="color:#d9480f">&#9679;</span> No operator tag</label></div>
+<button id="follow">&#8982; Follow me</button>
+<div id="note"></div>
+<script src="4-data.js?v=20261210"></script>
+<script>
+var GKEY='AIzaSyDgpbrnkRo9Z8fj23NFsdPAq2lhAKshFvQ';
+var bkOnly=true, followOn=false, watchId=null, firstFix=false;
+var me=null, meAcc=null, meHeading=0, lastPos=null;
+
+function popupHTML(b,i){
+ var s=STREETS[i],h='<b>'+(b[2]?'Box, operator not tagged':'USPS box')+'</b><br>';
+ if(s)h+='On <b>'+s[0]+'</b>'+(s[1]?'<br>Near '+s[1]:'')+'<br>';
+ h+=(b[3]?'Pickup: '+b[3]:'Pickup times not tagged')+'<br><a target="_blank" rel="noreferrer" href="https://www.google.com/maps/search/?api=1&query='+b[0]+','+b[1]+'">Open in Maps</a>';
+ return h}
+
+/* ---------- locate / follow shared ---------- */
+function startLocate(){
+ if(watchId!==null)return;
+ if(!('geolocation' in navigator)){showNote('No geolocation on this device');return}
+ if(window.DeviceOrientationEvent&&typeof DeviceOrientationEvent.requestPermission==='function'){
+  DeviceOrientationEvent.requestPermission().catch(function(){})}
+ watchId=navigator.geolocation.watchPosition(onPos,function(e){showNote('Location error: '+e.message)},{enableHighAccuracy:true,maximumAge:1000,timeout:15000});
+ window.addEventListener('deviceorientationabsolute',onOrient,true);
+ window.addEventListener('deviceorientation',onOrient,true)}
+function onOrient(e){
+ var h=(e.webkitCompassHeading!==undefined)?e.webkitCompassHeading:(e.alpha!==null&&e.absolute?360-e.alpha:null);
+ if(h!==null&&h!==undefined){meHeading=h;updateMe(false)}}
+function onPos(p){
+ lastPos=p;
+ if(p.coords.heading!==null&&!isNaN(p.coords.heading)&&p.coords.speed>0.5)meHeading=p.coords.heading;
+ updateMe(true);
+ if(followOn)centerOnMe(p.coords.accuracy<50?19:17);
+ firstFix=true}
+function setFollow(on){
+ followOn=on;
+ document.getElementById('follow').className=on?'on':'';
+ if(on){startLocate();if(lastPos)centerOnMe(19)}}
+document.getElementById('follow').onclick=function(){setFollow(!followOn)};
+
+/* ---------- Google Maps ---------- */
+var gmap,gMarkers=[],gInfo=null;
+function initG(){
+ try{
+ gmap=new google.maps.Map(document.getElementById('map'),{
+  center:{lat:40.645,lng:-73.945},zoom:14,
+  mapTypeControl:false,streetViewControl:false,fullscreenControl:false,
+  rotateControl:false,tilt:0,gestureHandling:'greedy',
+  clickableIcons:false,
+  styles:[
+   {featureType:'poi',stylers:[{visibility:'off'}]},
+   {featureType:'transit',stylers:[{visibility:'off'}]},
+   {featureType:'road',elementType:'labels.text.fill',stylers:[{color:'#000000'}]},
+   {featureType:'road',elementType:'labels.text.stroke',stylers:[{color:'#ffffff'},{weight:3}]},
+   {featureType:'road',elementType:'geometry',stylers:[{color:'#ffffff'}]},
+   {featureType:'road.arterial',elementType:'geometry',stylers:[{color:'#ffe9a8'}]},
+   {featureType:'road.highway',elementType:'geometry',stylers:[{color:'#ffd166'}]}
+  ]});
+ gmap.addListener('dragstart',function(){if(followOn)setFollow(false)});
+ gInfo=new google.maps.InfoWindow();
+ drawG();
+ }catch(e){fallback()}}
+function drawG(){
+ gMarkers.forEach(function(m){m.setMap(null)});gMarkers=[];var n=0;
+ BOXES.forEach(function(b,i){
+  if(bkOnly&&!b[5])return;
+  if(!document.getElementById('c'+b[2]).checked)return;
+  n++;
+  var m=new google.maps.Marker({
+   position:{lat:b[0],lng:b[1]},map:gmap,optimized:true,
+   icon:{path:google.maps.SymbolPath.CIRCLE,scale:7,fillColor:b[2]?'#d9480f':'#1f4fd1',fillOpacity:.95,strokeColor:'#fff',strokeWeight:2}});
+  (function(mm,b,i){mm.addListener('click',function(){gInfo.setContent(popupHTML(b,i));gInfo.open(gmap,mm)})})(m,b,i);
+  gMarkers.push(m)});
+ document.getElementById('cnt').textContent=n+' boxes ('+(bkOnly?'Brooklyn':'five boroughs')+')'}
+function gMeIcon(){
+ return {path:'M 0 -14 L 9 12 L 0 6 L -9 12 Z',fillColor:'#1a73e8',fillOpacity:1,strokeColor:'#fff',strokeWeight:2,scale:1.4,rotation:meHeading,anchor:new google.maps.Point(0,0)}}
+function updateMe(){
+ if(!gmap||!lastPos)return;
+ var ll={lat:lastPos.coords.latitude,lng:lastPos.coords.longitude};
+ if(!me){me=new google.maps.Marker({position:ll,map:gmap,zIndex:999,icon:gMeIcon()});
+  meAcc=new google.maps.Circle({center:ll,radius:lastPos.coords.accuracy,map:gmap,fillColor:'#1a73e8',fillOpacity:.12,strokeColor:'#1a73e8',strokeOpacity:.3,strokeWeight:1})}
+ else{me.setPosition(ll);me.setIcon(gMeIcon());meAcc.setCenter(ll);meAcc.setRadius(lastPos.coords.accuracy)}}
+function centerOnMe(z){
+ if(gmap&&lastPos){gmap.setCenter({lat:lastPos.coords.latitude,lng:lastPos.coords.longitude});if(z)gmap.setZoom(z)}
+ else if(lmap&&lastPos){lmap.setView([lastPos.coords.latitude,lastPos.coords.longitude],z||lmap.getZoom())}}
+function modeG(bk){bkOnly=bk;document.getElementById('bk').className=bk?'on':'';document.getElementById('all').className=bk?'':'on';
+ if(gmap){gmap.setCenter(bk?{lat:40.645,lng:-73.945}:{lat:40.705,lng:-73.97});gmap.setZoom(bk?14:11);drawG()}
+ else{modeL(bk)}}
+
+/* ---------- Leaflet fallback (if Google key not usable here) ---------- */
+var lmap=null,lLayer=null,lMe=null,lMeAcc=null;
+function fallback(){
+ if(lmap)return;
+ showNote('Google Maps unavailable here - using backup street map');
+ var l=document.createElement('link');l.rel='stylesheet';l.href='6-leaflet.css?v=20261210';document.head.appendChild(l);
+ var s=document.createElement('script');s.src='5-leaflet.js?v=20261210';s.onload=initL;document.body.appendChild(s)}
+function initL(){
+ lmap=L.map('map',{zoomControl:true,preferCanvas:true}).setView([40.645,-73.945],14);
+ L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager_labels_under/{z}/{x}/{y}{r}.png',{maxZoom:20,attribution:'&copy; OpenStreetMap &copy; CARTO'}).addTo(lmap);
+ lLayer=L.layerGroup().addTo(lmap);
+ lmap.on('dragstart',function(){if(followOn)setFollow(false)});
+ drawL()}
+function drawL(){
+ lLayer.clearLayers();var n=0;
+ BOXES.forEach(function(b,i){
+  if(bkOnly&&!b[5])return;
+  if(!document.getElementById('c'+b[2]).checked)return;
+  n++;
+  var m=L.circleMarker([b[0],b[1]],{radius:8,weight:2,color:'#fff',fillColor:b[2]?'#d9480f':'#1f4fd1',fillOpacity:.95});
+  m.bindPopup(popupHTML(b,i));m.addTo(lLayer)});
+ document.getElementById('cnt').textContent=n+' boxes ('+(bkOnly?'Brooklyn':'five boroughs')+')'}
+function modeL(bk){lmap.setView(bk?[40.645,-73.945]:[40.705,-73.97],bk?14:11);drawL()}
+var oldUpdateMe=updateMe;
+updateMe=function(){
+ if(lmap&&lastPos){
+  var ll=[lastPos.coords.latitude,lastPos.coords.longitude];
+  var ic=L.divIcon({className:'',iconSize:[24,24],iconAnchor:[12,12],html:'<div style="width:0;height:0;border-left:8px solid transparent;border-right:8px solid transparent;border-bottom:20px solid #1a73e8;filter:drop-shadow(0 0 2px #fff);transform:rotate('+meHeading+'deg);transform-origin:50% 70%"></div>'});
+  if(!lMe){lMe=L.marker(ll,{icon:ic,zIndexOffset:999}).addTo(lmap);lMeAcc=L.circle(ll,{radius:lastPos.coords.accuracy,color:'#1a73e8',weight:1,fillOpacity:.12}).addTo(lmap)}
+  else{lMe.setLatLng(ll);lMe.setIcon(ic);lMeAcc.setLatLng(ll);lMeAcc.setRadius(lastPos.coords.accuracy)}}
+ oldUpdateMe()};
+
+function showNote(t){var n=document.getElementById('note');n.textContent=t;n.style.display='block'}
+
+/* ---------- wire up ---------- */
+document.getElementById('bk').onclick=function(){modeG(true)};
+document.getElementById('all').onclick=function(){modeG(false)};
+document.getElementById('c0').onchange=function(){lmap?drawL():drawG()};
+document.getElementById('c1').onchange=function(){lmap?drawL():drawG()};
+
+window.gm_authFailure=function(){fallback()};
+var gs=document.createElement('script');
+gs.src='https://maps.googleapis.com/maps/api/js?key='+GKEY+'&callback=initG';
+gs.onerror=function(){fallback()};
+document.body.appendChild(gs);
+setTimeout(function(){if(!gmap&&!lmap)fallback()},8000);
+</script>
+</body>
+</html>
