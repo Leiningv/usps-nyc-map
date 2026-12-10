@@ -19,22 +19,44 @@ body{font:15px/1.4 system-ui,-apple-system,sans-serif}
 #follow{position:absolute;z-index:1000;bottom:24px;right:12px;height:56px;min-width:56px;border-radius:28px;border:1px solid #111;background:#fff;font-size:15px;padding:0 16px;box-shadow:0 2px 8px rgba(0,0,0,.3)}
 #follow.on{background:#1f4fd1;color:#fff;border-color:#1f4fd1}
 #note{position:absolute;z-index:1000;bottom:88px;left:12px;max-width:calc(100% - 42px);background:#fff;border:1px solid #111;border-radius:6px;padding:4px 8px;font-size:12px;display:none}
+#tools{position:absolute;z-index:1000;bottom:24px;left:12px;max-width:calc(100% - 24px);font-size:14px}
+#tools button,#tools input{font:inherit}
+#tools button{border:1px solid #111;border-radius:8px;background:#fff;color:#111;min-height:38px;padding:4px 10px}
+#tools .primary{background:#1f4fd1;border-color:#1f4fd1;color:white}
+#gridpanel{box-sizing:border-box;width:290px;max-width:100%;margin-bottom:6px;padding:10px;border:1px solid #111;border-radius:8px;background:white;box-shadow:0 2px 8px rgba(0,0,0,.25)}
+#gridpanel p{margin:0 0 6px}
+#gridurl{box-sizing:border-box;width:100%;margin-bottom:6px;padding:4px}
+#tools button:disabled{opacity:.55}
+#note{bottom:91px;left:auto;right:12px;max-width:210px}
+[hidden]{display:none!important}
 .cluster{box-sizing:border-box;display:grid;place-items:center;width:32px;height:32px;border:2px solid white;border-radius:50%;color:white;font:bold 11px system-ui}
 .leaflet-popup-content{margin:10px 12px;font-size:15px}
 </style>
 </head>
 <body>
-<div id="map" data-map-engine="loading" data-map-version="20261210-viewport"></div>
+<div id="map" data-map-engine="loading" data-map-version="20261210-grid"></div>
 <div class="bar"><b>USPS collection boxes <span class="badge">TEST</span></b><span id="cnt" aria-live="polite">Loading boxes…</span><br>
 <button id="bk" class="on">Brooklyn</button> <button id="all">All NYC</button>
 <label><input type="checkbox" id="c0" checked><span style="color:#1f4fd1">&#9679;</span> USPS tagged</label>
 <label><input type="checkbox" id="c1" checked><span style="color:#d9480f">&#9679;</span> No operator tag</label></div>
 <button id="follow" aria-pressed="false">&#8982; Follow me</button>
 <div id="note" role="status"></div>
+<div id="tools">
+ <div id="gridpanel" hidden>
+  <p id="gridhint" role="status"></p>
+  <input id="gridurl" type="url" aria-label="Share link" readonly hidden>
+  <button id="gridcenter" type="button" hidden>Use map center</button>
+  <button id="gridcreate" class="primary" type="button" hidden>Create link</button>
+  <button id="gridshare" class="primary" type="button" hidden>Share…</button>
+  <button id="gridcopy" type="button" hidden>Copy link</button>
+  <button id="gridclear" type="button">Clear</button>
+ </div>
+ <button id="gridpick" type="button" aria-expanded="false">Select area</button>
+</div>
 <script src="4-data.js?v=20261210"></script>
 <script>
 var GKEY='AIzaSyDgpbrnkRo9Z8fj23NFsdPAq2lhAKshFvQ';
-var bkOnly=true, followOn=false, watchId=null, fallbackStarted=false;
+var bkOnly=true, modeTouched=false, mapTouched=false, followOn=false, watchId=null, fallbackStarted=false;
 var me=null, meAcc=null, meHeading=0, lastPos=null;
 
 function popupHTML(b,i){
@@ -46,25 +68,43 @@ function popupHTML(b,i){
 /* ---------- locate / follow shared ---------- */
 function startLocate(){
  if(watchId!==null)return;
- if(!('geolocation' in navigator)){showNote('No geolocation on this device');return}
+ if(!('geolocation' in navigator)){if(followOn){showNote('Location is not available on this device.');setFollow(false)}return}
+ watchId=navigator.geolocation.watchPosition(onPos,function(e){
+  if(e.code===1){navigator.geolocation.clearWatch(watchId);watchId=null}
+  if(followOn){showNote(e.code===1?'Allow location in your browser to use Follow me.':'Waiting for a location fix.');if(e.code===1)setFollow(false)}
+ },{enableHighAccuracy:true,maximumAge:1000,timeout:15000})
+}
+function enableHeading(){
  if(window.DeviceOrientationEvent&&typeof DeviceOrientationEvent.requestPermission==='function'){
   DeviceOrientationEvent.requestPermission().catch(function(){})}
- watchId=navigator.geolocation.watchPosition(onPos,function(e){showNote('Location error: '+e.message)},{enableHighAccuracy:true,maximumAge:1000,timeout:15000});
  window.addEventListener('deviceorientationabsolute',onOrient,true);
- window.addEventListener('deviceorientation',onOrient,true)}
+ window.addEventListener('deviceorientation',onOrient,true)
+}
+function placeFirstFix(){
+ if(!lastPos||(!gmap&&!lmap))return;
+ if(followOn){centerOnMe(lastPos.coords.accuracy<50?19:17);return}
+ if(sharedBounds||mapTouched||gridStage!=='none')return;
+ if(!modeTouched&&bkOnly){
+  var a=lastPos.coords,nearest=null,min=Infinity,factor=Math.cos(a.latitude*Math.PI/180);
+  BOXES.forEach(function(b){var d=(b[0]-a.latitude)**2+((b[1]-a.longitude)*factor)**2;if(d<min){min=d;nearest=b}});
+  if(nearest&&!nearest[5]&&min<.035**2)setMode(false)
+ }
+ centerOnMe(lastPos.coords.accuracy<100?17:15)
+}
 function onOrient(e){
  var h=(e.webkitCompassHeading!==undefined)?e.webkitCompassHeading:(e.alpha!==null&&e.absolute?360-e.alpha:null);
  if(h!==null&&h!==undefined){meHeading=h;updateMe(false)}}
 function onPos(p){
- lastPos=p;
+ var first=!lastPos;lastPos=p;
  if(p.coords.heading!==null&&!isNaN(p.coords.heading)&&p.coords.speed>0.5)meHeading=p.coords.heading;
  updateMe(true);
- if(followOn)centerOnMe(p.coords.accuracy<50?19:17)}
+ if(!fallbackStarted&&document.getElementById('note').textContent.startsWith('Waiting for')){document.getElementById('note').style.display='none'}
+ if(first)placeFirstFix();else if(followOn)centerOnMe(p.coords.accuracy<50?19:17)}
 function setFollow(on){
  followOn=on;
  var button=document.getElementById('follow');
  button.className=on?'on':'';button.setAttribute('aria-pressed',String(on));
- if(on){startLocate();if(lastPos)centerOnMe(19)}}
+ if(on){enableHeading();startLocate();if(lastPos)centerOnMe(lastPos.coords.accuracy<50?19:17)}}
 document.getElementById('follow').onclick=function(){setFollow(!followOn)};
 
 /* Filter the data once per mode, and cache world-grid groupings by zoom.
@@ -76,8 +116,8 @@ function escapeHTML(v){return String(v).replace(/[&<>"']/g,function(c){
 function selectBoxes(){
  var enabled=[document.getElementById('c0').checked,document.getElementById('c1').checked];
  selected=[];groupsByZoom.clear();clearMarkers();
- BOXES.forEach(function(b,i){if((!bkOnly||b[5])&&enabled[b[2]])selected.push(i)});
- document.getElementById('cnt').textContent=selected.length+' boxes ('+(bkOnly?'Brooklyn':'five boroughs')+')'}
+ BOXES.forEach(function(b,i){if((!bkOnly||b[5])&&enabled[b[2]]&&(!sharedBounds||inGrid(b,sharedBounds)))selected.push(i)});
+ document.getElementById('cnt').textContent=selected.length+' boxes ('+(sharedBounds?'selected area':bkOnly?'Brooklyn':'five boroughs')+')'}
 function groupsAt(zoom){
  var z=Math.floor(zoom);
  if(groupsByZoom.has(z))return groupsByZoom.get(z);
@@ -129,18 +169,20 @@ function initG(){
    mapTypeControl:false,streetViewControl:false,fullscreenControl:false,
    rotateControl:false,tilt:0,gestureHandling:'greedy'
   });
-  gmap.addListener('dragstart',function(){if(followOn)setFollow(false)});
+  gmap.addListener('dragstart',mapDragged);
+  gmap.addListener('click',function(e){if(e.latLng)gridTap(e.latLng.lat(),e.latLng.lng())});
   gInfo=new google.maps.InfoWindow();
   gmap.addListener('idle',drawG);
   google.maps.event.addListenerOnce(gmap,'tilesloaded',function(){
    if(!fallbackStarted)mapEl.dataset.mapEngine='google';
   });
   clearTimeout(googleLoadTimer);
-  if(lastPos){updateMe();if(followOn)centerOnMe(lastPos.coords.accuracy<50?19:17)}
+  if(lastPos){updateMe();placeFirstFix()}
+  if(sharedBounds){paintGrid();fitShared()}
  }catch(e){fallback()}
 }
 function drawG(){
- if(!gmap)return;
+ if(!gmap||gridStage==='first'||gridStage==='second')return;
  var b=gmap.getBounds();if(!b)return;
  var sw=b.getSouthWest(),ne=b.getNorthEast();
  drawVisible(gmap.getZoom(),sw.lat(),sw.lng(),ne.lat(),ne.lng(),function(g){
@@ -174,6 +216,7 @@ function setMode(bk){
  if(bk===bkOnly)return;
  bkOnly=bk;document.getElementById('bk').className=bk?'on':'';document.getElementById('all').className=bk?'':'on';
  selectBoxes();var c=mapCenter();
+ if(sharedBounds){if(gmap)drawG();else if(lmap)drawL();return}
  if(gmap){gmap.setCenter(c);gmap.setZoom(mapZoom());drawG()}
  else if(lmap){lmap.setView([c.lat,c.lng],mapZoom());drawL()}
 }
@@ -183,7 +226,7 @@ function applyFilters(){selectBoxes();if(gmap)drawG();else if(lmap)drawL()}
 var lmap=null,lMe=null,lMeAcc=null;
 function fallback(){
  if(fallbackStarted)return;
- fallbackStarted=true;clearTimeout(googleLoadTimer);clearMarkers();
+ fallbackStarted=true;clearTimeout(googleLoadTimer);clearMarkers();removeGridOverlay();
  if(gmap)google.maps.event.clearInstanceListeners(gmap);
  if(me)me.setMap(null);if(meAcc)meAcc.setMap(null);
  gmap=null;gInfo=null;me=null;meAcc=null;
@@ -199,11 +242,14 @@ function initL(){
  var c=mapCenter();
  lmap=L.map(mapEl,{zoomControl:true,preferCanvas:true}).setView([c.lat,c.lng],mapZoom());
  L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager_labels_under/{z}/{x}/{y}{r}.png',{maxZoom:20,attribution:'&copy; OpenStreetMap &copy; CARTO'}).addTo(lmap);
- lmap.on('dragstart',function(){if(followOn)setFollow(false)});
+ lmap.on('dragstart',mapDragged);
+ lmap.on('click',function(e){gridTap(e.latlng.lat,e.latlng.lng)});
  lmap.on('moveend',drawL);drawL();mapEl.dataset.mapEngine='leaflet';
- if(lastPos){updateMe();if(followOn)centerOnMe(lastPos.coords.accuracy<50?19:17)}
+ if(lastPos){updateMe();placeFirstFix()}
+ if(sharedBounds){paintGrid();fitShared()}
 }
 function drawL(){
+ if(!lmap||gridStage==='first'||gridStage==='second')return;
  var b=lmap.getBounds(),zoom=lmap.getZoom();
  drawVisible(zoom,b.getSouth(),b.getWest(),b.getNorth(),b.getEast(),function(g){
   var count=g.ids.length,m=count>1?L.marker([g.lat,g.lng],{icon:L.divIcon({
@@ -228,12 +274,107 @@ updateMe=function(){
 
 function showNote(t){var n=document.getElementById('note');n.textContent=t;n.style.display='block'}
 
+/* ---------- Select, create and share a map area ---------- */
+var gridStage='none',firstCorner=null,area=null,sharedBounds=null,gridOverlay=null,cornerOverlay=null,currentShareURL='';
+var ui=function(id){return document.getElementById(id)};
+function inGrid(b,r){return b[0]>=r.south&&b[0]<=r.north&&b[1]>=r.west&&b[1]<=r.east}
+function boundsFrom(a,b){
+ var round=function(n){return Number(n.toFixed(6))};
+ return {south:round(Math.min(a.lat,b.lat)),west:round(Math.min(a.lng,b.lng)),north:round(Math.max(a.lat,b.lat)),east:round(Math.max(a.lng,b.lng))}
+}
+function validBounds(r){return [r.south,r.west,r.north,r.east].every(Number.isFinite)&&
+ r.south>=-85&&r.north<=85&&r.west>=-180&&r.east<=180&&r.north-r.south>=.00001&&r.east-r.west>=.00001&&r.east-r.west<180}
+function readShare(){
+ var q=new URLSearchParams(location.hash.slice(1)),raw=q.get('area');
+ if(!raw)return;
+ var a=raw.split(',');if(a.length!==4||a.some(function(n){return n.trim()===''}))return;
+ var r={south:Number(a[0]),west:Number(a[1]),north:Number(a[2]),east:Number(a[3])};
+ if(!validBounds(r))return;
+ sharedBounds=area=r;bkOnly=q.get('mode')==='bk';
+ ui('bk').classList.toggle('on',bkOnly);ui('all').classList.toggle('on',!bkOnly);
+ ui('c0').checked=q.get('tagged')!=='0';ui('c1').checked=q.get('other')!=='0';
+ gridStage='ready';currentShareURL=shareURL(r)
+}
+function shareURL(r){
+ var u=new URL(location.pathname,location.origin),q=new URLSearchParams();
+ q.set('area',[r.south,r.west,r.north,r.east].join(','));q.set('mode',bkOnly?'bk':'all');
+ if(!ui('c0').checked)q.set('tagged','0');if(!ui('c1').checked)q.set('other','0');
+ u.hash=q.toString();return u.href
+}
+function mapDragged(){mapTouched=true;if(followOn)setFollow(false)}
+function toggleGrid(){
+ if(!gmap&&!lmap)return;
+ if(gridStage==='first'||gridStage==='second'){clearGrid();return}
+ if(sharedBounds){sharedBounds=null;history.replaceState(null,'',location.pathname+location.search);selectBoxes()}
+ setFollow(false);mapTouched=true;gridStage='first';firstCorner=area=null;currentShareURL='';
+ clearMarkers();paintGrid();gridUI()
+}
+function gridTap(lat,lng){
+ if(gridStage==='first'){firstCorner={lat:lat,lng:lng};gridStage='second';paintGrid();gridUI();return}
+ if(gridStage!=='second')return;
+ var r=boundsFrom(firstCorner,{lat:lat,lng:lng});
+ if(!validBounds(r)){ui('gridhint').textContent='Choose a corner farther from the first one.';return}
+ area=r;gridStage='selected';firstCorner=null;paintGrid();gridUI();drawG();drawL()
+}
+function gridUI(){
+ var picking=gridStage==='first'||gridStage==='second';
+ ui('gridpanel').hidden=gridStage==='none';ui('gridpick').textContent=picking?'Cancel selection':gridStage==='none'?'Select area':'Select new area';
+ ui('gridpick').setAttribute('aria-expanded',String(gridStage!=='none'));
+ ui('gridhint').textContent=gridStage==='first'?'Tap the first corner.':gridStage==='second'?'Tap the opposite corner.':gridStage==='ready'?(sharedBounds?'Shared area':'Link ready. Choose WhatsApp from Share.'):gridStage==='selected'?'Area selected. Create a link to share it.':'';
+ ui('gridcenter').hidden=!picking;ui('gridcreate').hidden=gridStage!=='selected';
+ ui('gridclear').hidden=picking;ui('gridurl').hidden=ui('gridcopy').hidden=gridStage!=='ready';
+ ui('gridshare').hidden=gridStage!=='ready'||typeof navigator.share!=='function';
+ if(gridStage==='ready'&&typeof navigator.share!=='function')ui('gridhint').textContent=sharedBounds?'Shared area':'Link ready. Copy it to share.';
+ ui('gridurl').value=currentShareURL;
+ if(gmap)gmap.setOptions({draggableCursor:picking?'crosshair':null,clickableIcons:!picking});
+ if(lmap)mapEl.style.cursor=picking?'crosshair':'';
+}
+function removeGridOverlay(){
+ if(gridOverlay){if(gmap)gridOverlay.setMap(null);else gridOverlay.remove();gridOverlay=null}
+ if(cornerOverlay){if(gmap)cornerOverlay.setMap(null);else cornerOverlay.remove();cornerOverlay=null}
+}
+function paintGrid(){
+ removeGridOverlay();
+ if(gmap){
+  if(area)gridOverlay=new google.maps.Rectangle({map:gmap,bounds:area,clickable:false,strokeColor:'#0b57d0',strokeOpacity:.9,strokeWeight:2,fillColor:'#0b57d0',fillOpacity:.08});
+  else if(firstCorner)cornerOverlay=new google.maps.Circle({map:gmap,center:firstCorner,radius:12,clickable:false,fillColor:'#0b57d0',fillOpacity:.9,strokeColor:'#fff',strokeWeight:2})
+ }else if(lmap){
+  if(area)gridOverlay=L.rectangle([[area.south,area.west],[area.north,area.east]],{interactive:false,color:'#0b57d0',weight:2,fillOpacity:.08}).addTo(lmap);
+  else if(firstCorner)cornerOverlay=L.circleMarker([firstCorner.lat,firstCorner.lng],{interactive:false,radius:6,color:'#fff',fillColor:'#0b57d0',fillOpacity:.9}).addTo(lmap)
+ }
+}
+function fitShared(){
+ if(gmap){gmap.fitBounds(sharedBounds,{top:167,left:22,bottom:98,right:22});
+  if(gmap.getZoom()>19)gmap.setZoom(19)
+ }else if(lmap)lmap.fitBounds([[sharedBounds.south,sharedBounds.west],[sharedBounds.north,sharedBounds.east]],{paddingTopLeft:[22,167],paddingBottomRight:[22,98],maxZoom:19})
+}
+function clearGrid(){
+ var fromShare=!!sharedBounds;
+ if(fromShare)history.replaceState(null,'',location.pathname+location.search);
+ gridStage='none';area=firstCorner=sharedBounds=null;currentShareURL='';paintGrid();gridUI();
+ if(fromShare)selectBoxes();drawG();drawL()
+}
+ui('gridpick').onclick=toggleGrid;ui('gridclear').onclick=clearGrid;
+ui('gridcenter').onclick=function(){
+ var c=gmap?gmap.getCenter():lmap?lmap.getCenter():null;
+ if(c)gridTap(gmap?c.lat():c.lat,gmap?c.lng():c.lng)
+};
+ui('gridcreate').onclick=function(){if(area){currentShareURL=shareURL(area);gridStage='ready';gridUI()}};
+ui('gridcopy').onclick=async function(){
+ try{await navigator.clipboard.writeText(currentShareURL);ui('gridhint').textContent='Link copied.'}
+ catch(e){ui('gridurl').focus();ui('gridurl').select();ui('gridhint').textContent='Copy the link from the field.'}
+};
+ui('gridshare').onclick=async function(){
+ try{await navigator.share({title:'USPS collection boxes: selected area',url:currentShareURL})}
+ catch(e){if(e.name!=='AbortError')ui('gridhint').textContent='Sharing unavailable. Use Copy link.'}
+};
+
 /* ---------- wire up ---------- */
-document.getElementById('bk').onclick=function(){setMode(true)};
-document.getElementById('all').onclick=function(){setMode(false)};
+document.getElementById('bk').onclick=function(){modeTouched=true;mapTouched=true;setMode(true)};
+document.getElementById('all').onclick=function(){modeTouched=true;mapTouched=true;setMode(false)};
 document.getElementById('c0').onchange=applyFilters;
 document.getElementById('c1').onchange=applyFilters;
-selectBoxes();
+readShare();gridUI();selectBoxes();
 
 window.gm_authFailure=function(){fallback()};
 var gs=document.createElement('script');
@@ -241,6 +382,7 @@ gs.src='https://maps.googleapis.com/maps/api/js?key='+GKEY+'&loading=async&callb
 gs.onerror=function(){fallback()};
 var googleLoadTimer=setTimeout(fallback,15000);
 gs.async=true;document.body.appendChild(gs);
+startLocate();
 </script>
 </body>
 </html>
