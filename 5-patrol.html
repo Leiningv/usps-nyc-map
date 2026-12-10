@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Patrol Grid Coverage</title>
+<style>
+  html, body { margin:0; padding:0; height:100%; font-family: Arial, Helvetica, sans-serif; }
+  #map { position:absolute; top:44px; left:0; right:0; bottom:0; }
+  #topbar { position:absolute; top:0; left:0; right:0; height:44px; background:#fff; border-bottom:1px solid #999;
+            display:flex; align-items:center; padding:0 10px; box-sizing:border-box; font-size:14px; z-index:5; }
+  #topbar b { margin-right:10px; }
+  #topbar .sep { color:#999; margin:0 8px; }
+  #shareBtn { margin-left:auto; border:1px solid #666; background:#f5f5f5; padding:4px 10px; font-size:13px; cursor:pointer; }
+  .panel { position:absolute; background:#fff; border:1px solid #999; padding:8px 10px; font-size:13px; z-index:4; }
+  #legend { top:54px; right:10px; width:180px; }
+  #legend .row { display:flex; align-items:center; margin:4px 0; }
+  #legend .sw { width:16px; height:16px; border:1px solid #666; margin-right:8px; }
+  #status { left:10px; bottom:10px; max-width:70%; }
+  #cellinfo { right:10px; bottom:10px; max-width:46%; display:none; }
+  #loginwrap { position:absolute; inset:0; background:#fff; z-index:10; display:flex; align-items:center; justify-content:center; }
+  #loginbox { border:1px solid #666; padding:24px; width:280px; }
+  #loginbox h1 { font-size:18px; margin:0 0 6px 0; }
+  #loginbox p { font-size:13px; color:#333; margin:0 0 14px 0; }
+  #loginbox input { width:100%; box-sizing:border-box; padding:8px; font-size:15px; border:1px solid #666; margin-bottom:10px; }
+  #loginbox button { width:100%; padding:9px; font-size:15px; border:1px solid #333; background:#eee; cursor:pointer; }
+  #conn { font-size:12px; color:#555; }
+</style>
+</head>
+<body>
+<div id="topbar">
+  <b>Patrol Grid</b>
+  <span id="me"></span><span class="sep">|</span>
+  <span id="who">0 on patrol</span><span class="sep">|</span>
+  <span id="conn">connecting</span>
+  <button id="shareBtn">Share link</button>
+</div>
+<div id="map"></div>
+<div id="legend" class="panel">
+  <b>Coverage</b>
+  <div class="row"><span class="sw" style="background:rgba(46,125,50,0.35)"></span> Covered &lt; 3 min ago</div>
+  <div class="row"><span class="sw" style="background:rgba(249,168,37,0.45)"></span> Not covered 3+ min</div>
+  <div class="row"><span class="sw" style="background:#fff"></span> Stale / not covered</div>
+  <div class="row"><span class="sw" style="background:#fff; border:2px solid #1565c0"></span> Your assigned grid</div>
+</div>
+<div id="status" class="panel">Starting…</div>
+<div id="cellinfo" class="panel"></div>
+<div id="loginwrap">
+  <div id="loginbox">
+    <h1>Patrol Grid Coverage</h1>
+    <p>Enter your name or unit call sign to join the patrol. One time only, this device will remember you.</p>
+    <input id="nameInput" maxlength="24" placeholder="e.g. Unit 12" autocomplete="off">
+    <button id="joinBtn">Join patrol</button>
+  </div>
+</div>
+<script>
+var GKEY='AIzaSyDgpbrnkRo9Z8fj23NFsdPAq2lhAKshFvQ';
+var SERVER='https://patrol-grid-server.onrender.com';
+var WS_URL=SERVER.replace('http','ws');
+var YELLOW_AFTER=180, STALE_AFTER=900;
+
+var map, ws=null, myId=null, myName=null;
+var cells={};        // id -> {path, poly}
+var cov={};          // id -> {la, du}
+var myZone=[];       // cell ids
+var zoneCentroid=null;
+var meMarker=null, meAcc=null, trail=null, trailPath=[];
+var routeLine=null, dirRenderer=null, lastRouteAt=0;
+var watchId=null, lastSent=0;
+var retryMs=1000;
+
+function $(id){ return document.getElementById(id); }
+function fmtAge(sec){
+  if(sec<60) return Math.floor(sec)+'s';
+  if(sec<3600) return Math.floor(sec/60)+'m';
+  return Math.floor(sec/3600)+'h '+Math.floor((sec%3600)/60)+'m';
+}
+
+// ---------- login ----------
+function startLogin(){
+  var saved=null;
+  try{ saved=localStorage.getItem('patrol_callsign'); }catch(e){}
+  if(saved){ myName=saved; $('loginwrap').style.display='none'; boot(); return; }
+  $('joinBtn').onclick=function(){
+    var v=$('nameInput').value.trim();
+    if(!v){ $('nameInput').focus(); return; }
+    myName=v;
+    try{ localStorage.setItem('patrol_callsign', v); }catch(e){}
+    $('loginwrap').style.display='none';
+    boot();
+  };
+  $('nameInput').addEventListener('keydown', function(e){ if(e.key==='Enter') $('joinBtn').click(); });
+}
+
+// ---------- boot ----------
+function boot(){
+  $('me').textContent=myName;
+  setConn('waking server…');
+  // wake the free server first (cold start can take up to a minute)
+  var t0=Date.now();
+  fetch(SERVER+'/').then(function(){
+    setConn('server up ('+Math.round((Date.now()-t0)/1000)+'s), connecting…');
+    connect();
+  }).catch(function(){ connect(); });
+  var s=document.createElement('script');
+  s.src='https://maps.googleapis.com/maps/api/js?key='+GKEY+'&loading=async&callback=initMap';
+  s.async=true; document.head.appendChild(s);
+}
+
+function setConn(t){ $('conn').textContent=t; }
+
+function initMap(){
+  map=new google.maps.Map($('map'), {
+    center:{lat:40.6325, lng:-73.9950}, zoom:15,
+    mapTypeControl:false, streetViewControl:false, fullscreenControl:false,
+    styles:[{featureType:'poi', stylers:[{visibility:'off'}]}]
+  });
+  trail=new google.maps.Polyline({map:map, strokeColor:'#1565c0', strokeWeight:3, strokeOpacity:0.9, path:[]});
+  startGeo();
+  setInterval(repaint, 1000);
+}
+
+// ---------- websocket ----------
+function connect(){
+  try{ ws=new WebSocket(WS_URL); }catch(e){ scheduleReconnect(); return; }
+  ws.onopen=function(){
+    retryMs=1000;
+    setConn('connected');
+    ws.send(JSON.stringify({t:'join', name:myName}));
+  };
+  ws.onmessage=function(ev){
+    var m; try{ m=JSON.parse(ev.data); }catch(e){ return; }
+    if(m.t==='welcome'){
+      myId=m.id;
+      YELLOW_AFTER=m.yellowAfterSec||180; STALE_AFTER=m.staleAfterSec||900;
+      buildCells(m.cells);
+      cov=m.cov||{};
+      repaint();
+    } else if(m.t==='zone'){
+      myZone=m.cells||[]; zoneCentroid=m.centroid||null;
+      repaintZone();
+      updateStatus();
+      planRoute(true);
+    } else if(m.t==='cov'){
+      cov=m.cov||{};
+    } else if(m.t==='roster'){
+      var n=(m.names||[]);
+      $('who').textContent=n.length+' on patrol'+(n.length?(': '+n.join(', ')):'');
+    }
+  };
+  ws.onclose=function(){ setConn('reconnecting…'); scheduleReconnect(); };
+  ws.onerror=function(){ try{ ws.close(); }catch(e){} };
+}
+setInterval(function(){ if(ws && ws.readyState===1) ws.send(JSON.stringify({t:'ping'})); }, 15000);
+function scheduleReconnect(){
+  setTimeout(connect, retryMs);
+  retryMs=Math.min(retryMs*2, 15000);
+}
+
+// ---------- grid cells ----------
+function buildCells(list){
+  for(var k in cells){ cells[k].poly.setMap(null); }
+  cells={};
+  list.forEach(function(c){
+    var path=c.path.map(function(p){ return {lat:p[0], lng:p[1]}; });
+    var poly=new google.maps.Polygon({
+      map:map, path:path, strokeWeight:0, fillOpacity:0, clickable:true, zIndex:1
+    });
+    (function(id){
+      poly.addListener('click', function(){ showCellInfo(id); });
+    })(c.id);
+    cells[c.id]={path:path, poly:poly};
+  });
+  repaintZone();
+}
+
+function repaint(){
+  var now=Date.now();
+  var covered=0, yellow=0;
+  for(var id in cells){
+    var c=cov[id];
+    var fill='#ffffff', op=0;
+    if(c && c.la){
+      var age=(now-c.la)/1000;
+      if(age<YELLOW_AFTER){ fill='#2e7d32'; op=0.35; covered++; }
+      else if(age<STALE_AFTER){ fill='#f9a825'; op=0.45; yellow++; }
+    }
+    var inZone=myZone.indexOf(id)>=0;
+    cells[id].poly.setOptions({
+      fillColor:fill, fillOpacity:op,
+      strokeColor:inZone?'#1565c0':'#ffffff',
+      strokeWeight:inZone?2:0,
+      strokeOpacity:inZone?0.9:0,
+      zIndex:inZone?3:(op>0?2:1)
+    });
+  }
+  updateStatus(covered, yellow);
+}
+
+function repaintZone(){ repaint(); }
+
+function updateStatus(covered, yellow){
+  var total=Object.keys(cells).length;
+  if(covered===undefined){
+    covered=0; yellow=0;
+    var now=Date.now();
+    for(var id in cov){
+      var age=(now-cov[id].la)/1000;
+      if(age<YELLOW_AFTER) covered++; else if(age<STALE_AFTER) yellow++;
+    }
+  }
+  $('status').innerHTML='Area: '+total+' grids &nbsp;|&nbsp; Covered now: '+covered+
+    ' &nbsp;|&nbsp; Needs cover: '+yellow+' &nbsp;|&nbsp; Your grid: '+(myZone.length? myZone.length+' blocks':'assigning…');
+}
+
+function showCellInfo(id){
+  var c=cov[id], box=$('cellinfo');
+  var txt='Grid '+id+': ';
+  if(c && c.la){
+    var age=Math.floor((Date.now()-c.la)/1000);
+    txt+='last covered '+fmtAge(age)+' ago';
+    if(c.du) txt+=', covered for '+fmtAge(Math.floor(c.du));
+  } else txt+='not covered yet this patrol';
+  box.textContent=txt;
+  box.style.display='block';
+  clearTimeout(box._t);
+  box._t=setTimeout(function(){ box.style.display='none'; }, 6000);
+}
+
+// ---------- own location ----------
+function startGeo(){
+  if(!navigator.geolocation){ setConn('no GPS on this device'); return; }
+  watchId=navigator.geolocation.watchPosition(function(p){
+    var lat=p.coords.latitude, lng=p.coords.longitude;
+    var acc=p.coords.accuracy||0;
+    var ll={lat:lat, lng:lng};
+    if(!meMarker){
+      meMarker=new google.maps.Marker({map:map, position:ll, zIndex:10,
+        icon:{path:google.maps.SymbolPath.CIRCLE, scale:7, fillColor:'#1565c0', fillOpacity:1, strokeColor:'#fff', strokeWeight:2}});
+      meAcc=new google.maps.Circle({map:map, center:ll, radius:acc, fillColor:'#1565c0', fillOpacity:0.12, strokeWeight:0});
+      map.setCenter(ll);
+    } else {
+      meMarker.setPosition(ll); meAcc.setCenter(ll); meAcc.setRadius(acc);
+    }
+    trailPath.push(ll);
+    if(trailPath.length>2000) trailPath.shift();
+    trail.setPath(trailPath);
+    var now=Date.now();
+    if(ws && ws.readyState===1 && now-lastSent>2000){
+      lastSent=now;
+      ws.send(JSON.stringify({t:'pos', lat:lat, lng:lng, acc:acc}));
+    }
+    planRoute(false);
+  }, function(err){
+    setConn('GPS off. Allow location to get your grid.');
+  }, {enableHighAccuracy:true, maximumAge:3000, timeout:20000});
+}
+
+// ---------- suggested route ----------
+function planRoute(force){
+  if(!zoneCentroid || !meMarker || !map) return;
+  var now=Date.now();
+  if(!force && now-lastRouteAt<60000) return;
+  lastRouteAt=now;
+  var from=meMarker.getPosition();
+  var to=new google.maps.LatLng(zoneCentroid.lat, zoneCentroid.lng);
+  try{
+    var ds=new google.maps.DirectionsService();
+    ds.route({origin:from, destination:to, travelMode:'WALKING'}, function(res, status){
+      if(status==='OK'){
+        if(routeLine){ routeLine.setMap(null); routeLine=null; }
+        if(!dirRenderer){
+          dirRenderer=new google.maps.DirectionsRenderer({map:map, suppressMarkers:true,
+            polylineOptions:{strokeColor:'#6a1b9a', strokeWeight:4, strokeOpacity:0.85}});
+        }
+        dirRenderer.setDirections(res);
+      } else drawStraight(from, to);
+    });
+  }catch(e){ drawStraight(from, to); }
+}
+function drawStraight(from, to){
+  if(dirRenderer){ dirRenderer.setMap(null); dirRenderer=null; }
+  if(!routeLine){
+    routeLine=new google.maps.Polyline({map:map, strokeColor:'#6a1b9a', strokeWeight:3, strokeOpacity:0, zIndex:5,
+      icons:[{icon:{path:'M 0,-1 0,1', strokeOpacity:0.9, scale:3}, offset:'0', repeat:'14px'}]});
+  }
+  routeLine.setPath([from, to]);
+}
+
+// ---------- share ----------
+$('shareBtn').onclick=function(){
+  var url=location.href;
+  if(navigator.share){ navigator.share({title:'Patrol Grid', url:url}).catch(function(){}); }
+  else if(navigator.clipboard){ navigator.clipboard.writeText(url).then(function(){ $('shareBtn').textContent='Copied'; setTimeout(function(){ $('shareBtn').textContent='Share link'; },1500); }); }
+};
+
+startLogin();
+</script>
+</body>
+</html>
