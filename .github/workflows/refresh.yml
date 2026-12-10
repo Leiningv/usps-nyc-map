@@ -56,4 +56,9 @@ jobs:
           git config user.name "usps-map-bot"
           git config user.email "actions@users.noreply.github.com"
           git add 4-data.js
-          git diff --cached --quiet || (git commit -m "Refresh USPS box data" && git push)
+          if ! git diff --cached --quiet; then
+            sed -i -E "s/\?v=[0-9]+/?v=$(date -u +%Y%m%d%H%M)/g" index.html
+            git add index.html
+            git commit -m "Refresh USPS box data"
+            git push
+          fi
