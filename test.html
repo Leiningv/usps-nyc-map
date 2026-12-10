@@ -34,7 +34,7 @@ body{font:15px/1.4 system-ui,-apple-system,sans-serif}
 </style>
 </head>
 <body>
-<div id="map" data-map-engine="loading" data-map-version="20261210-grid"></div>
+<div id="map" data-map-engine="loading" data-map-version="20261210-share"></div>
 <div class="bar"><b>USPS collection boxes <span class="badge">TEST</span></b><span id="cnt" aria-live="polite">Loading boxes…</span><br>
 <button id="bk" class="on">Brooklyn</button> <button id="all">All NYC</button>
 <label><input type="checkbox" id="c0" checked><span style="color:#1f4fd1">&#9679;</span> USPS tagged</label>
@@ -297,6 +297,7 @@ function readShare(){
 }
 function shareURL(r){
  var u=new URL(location.pathname,location.origin),q=new URLSearchParams();
+ u.searchParams.set('v',mapEl.dataset.mapVersion);
  q.set('area',[r.south,r.west,r.north,r.east].join(','));q.set('mode',bkOnly?'bk':'all');
  if(!ui('c0').checked)q.set('tagged','0');if(!ui('c1').checked)q.set('other','0');
  u.hash=q.toString();return u.href
@@ -344,9 +345,9 @@ function paintGrid(){
  }
 }
 function fitShared(){
- if(gmap){gmap.fitBounds(sharedBounds,{top:167,left:22,bottom:98,right:22});
+ if(gmap){gmap.fitBounds(sharedBounds,{top:167,left:22,bottom:205,right:22});
   if(gmap.getZoom()>19)gmap.setZoom(19)
- }else if(lmap)lmap.fitBounds([[sharedBounds.south,sharedBounds.west],[sharedBounds.north,sharedBounds.east]],{paddingTopLeft:[22,167],paddingBottomRight:[22,98],maxZoom:19})
+ }else if(lmap)lmap.fitBounds([[sharedBounds.south,sharedBounds.west],[sharedBounds.north,sharedBounds.east]],{paddingTopLeft:[22,167],paddingBottomRight:[22,205],maxZoom:19})
 }
 function clearGrid(){
  var fromShare=!!sharedBounds;
