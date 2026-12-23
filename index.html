@@ -296,7 +296,7 @@ function refreshPop(){
  if(!openPop)return;var f=document.activeElement;if(f&&f.id==='pinnote')return; // somebody is typing
  var h=openPop();
  if(gmap&&gInfo&&gInfo.get('map')){if(h)gInfo.setContent(h);else gInfo.close()}
- else if(lmap&&openLeaflet){var o=openLeaflet.getPopup?openLeaflet.getPopup():openLeaflet;if(o.isOpen()){if(h)o.setContent(h);else lmap.closePopup()}}}
+ else if(lmap&&openLeaflet){var o=(openLeaflet.getPopup&&openLeaflet.getPopup())||openLeaflet;if(o.isOpen()){if(h)o.setContent(h);else lmap.closePopup()}}}
 function connectLive(){
  clearTimeout(sockTimer);if(document.hidden||(sock&&sock.readyState<2))return;
  var s;try{s=sock=new WebSocket(LIVE)}catch(e){return}
