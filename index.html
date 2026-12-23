@@ -134,17 +134,17 @@ function drawBoxes(){
   var n=shownIds(s).length;
   if(near){want.set('s'+s.lat+','+s.lng+s.kind+n,{lat:s.lat,lng:s.lng,url:boxArt(s.kind,n),size:s.kind==='hot'?32:27,z:s.kind==='hot'?3:2,spot:s});return}
   var i=Math.floor(s.x/cell),j=Math.floor(s.y/cell),id=i+'/'+j,g=groups.get(id);
-  if(!g){g={i:i,j:j,n:0,hot:false};groups.set(id,g)}g.n+=n;if(s.kind==='hot')g.hot=true});
+  if(!g){g={i:i,j:j,n:0,k:0,x:0,y:0,hot:false};groups.set(id,g)}g.n+=n;g.k++;g.x+=s.x;g.y+=s.y;if(s.kind==='hot')g.hot=true});
  groups.forEach(function(g,id){
   if(Math.abs((g.i+.5)*cell-v.x)>mx||Math.abs((g.j+.5)*cell-v.y)>my)return; // never show a half-counted square
   var p=unworld((g.i+.5)*cell,(g.j+.5)*cell);
-  want.set('g'+lv+'/'+id+'/'+g.n+g.hot,{lat:p[0],lng:p[1],url:groupArt(g.n,g.hot),size:40,z:g.hot?3:2,group:g.n})});
+  want.set('g'+lv+'/'+id+'/'+g.n+g.hot,{lat:p[0],lng:p[1],url:groupArt(g.n,g.hot),size:40,z:g.hot?3:2,group:g.n,to:unworld(g.x/g.k,g.y/g.k)})});
  want.forEach(function(w,k){if(!onMap.has(k))onMap.set(k,addMark(w))});
  onMap.forEach(function(m,k){if(!want.has(k)){dropMark(m);onMap.delete(k)}})}
 function addMark(w){
  var tap=function(){if(dropping){mapTap(w.lat,w.lng);return}if(w.spot){openSpot(w.spot);return}
-  userMoved();closePop();moveTo(w.lat,w.lng,Math.min(16,Math.floor(curZoom())+2))};
- if(gmap){var m=new google.maps.Marker({map:gmap,position:{lat:w.lat,lng:w.lng},zIndex:w.z,title:w.group?w.group+' boxes, tap to zoom in':'USPS box',
+  userMoved();closePop();moveTo(w.to[0],w.to[1],Math.min(16,Math.floor(curZoom())+2))};
+ if(gmap){var m=new google.maps.Marker({map:gmap,position:{lat:w.lat,lng:w.lng},zIndex:w.z,title:w.group?w.group+(w.group===1?' box':' boxes')+', tap to zoom in':'USPS box',
    icon:{url:w.url,scaledSize:new google.maps.Size(w.size,w.size),anchor:new google.maps.Point(w.size/2,w.size/2)}});m.addListener('click',tap);return m}
  return L.marker([w.lat,w.lng],{icon:L.icon({iconUrl:w.url,iconSize:[w.size,w.size],iconAnchor:[w.size/2,w.size/2]}),zIndexOffset:w.z*10}).on('click',tap).addTo(lmap)}
 function dropMark(m){if(m.setMap){google.maps.event.clearInstanceListeners(m);m.setMap(null)}else m.remove()}
