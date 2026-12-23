@@ -48,7 +48,7 @@ function initG(){gReady=true;if(startMap)startMap()}
 <div class="bar"><b>USPS collection boxes</b><span id="cnt" aria-live="polite">Loading boxes…</span>
 <div class="row"><button id="bk" type="button" class="on">Brooklyn</button><button id="all" type="button">All NYC</button></div>
 <div class="row"><button id="find" type="button" aria-pressed="false">Find me</button><button id="drop" type="button" aria-pressed="false">Drop a pin</button></div>
-<div id="live" role="status">Connecting to shared pins…</div></div>
+<div id="live" role="status"></div></div>
 <div id="note" role="status" hidden></div>
 <div id="ask" role="dialog" aria-modal="true" aria-labelledby="askh" hidden><div><h1 id="askh">Please share your location</h1>
 <p id="askp">The map needs it to show where you are and which boxes are near you.</p>
@@ -74,7 +74,7 @@ var pinCache={};
 function isPin(size){return size>=16}
 function pinURL(count,kind){
  var key=count+'|'+kind;if(pinCache[key])return pinCache[key];
- var c={box:'#1d4f91',rough:'#b45309',hot:'#d0111f',pin:'#6d28d9',pinhot:'#d0111f'}[kind];
+ var c={pin:'#6d28d9',pinhot:'#d0111f'}[kind];
  var glyph=kind==='pin'||kind==='pinhot'?'<path d="M20 10.5l2.7 5.9 6.4.7-4.8 4.3 1.4 6.3-5.7-3.2-5.7 3.2 1.4-6.3-4.8-4.3 6.4-.7z" fill="'+c+'"/>':count>1?'<text x="20" y="25.5" text-anchor="middle" font-family="Arial,sans-serif" font-weight="700" font-size="'+(count>9?14:17)+'" fill="'+c+'">'+count+'</text>'
   :'<rect x="11.5" y="13.5" width="17" height="12.5" rx="1.8" fill="'+c+'"/><path d="M12.6 15l7.4 6 7.4-6" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>';
  var svg='<svg xmlns="http://www.w3.org/2000/svg" width="80" height="104" viewBox="0 0 40 52"><ellipse cx="20" cy="49.5" rx="7" ry="2" fill="#000" fill-opacity=".22"/>'+
@@ -107,37 +107,41 @@ BOXES.forEach(function(b,i){
  s.ids.push(i);if(b[5])s.bk=true});
 function setKind(s){s.kind=s.ids.some(function(i){return isHot('b:'+BOXES[i][4])})?'hot':roughSpots.has(boxKey(BOXES[s.ids[0]]))?'rough':'box'}
 function shownIds(s){return bkOnly?s.ids.filter(function(i){return BOXES[i][5]}):s.ids}
-function markerSize(z){return z<12?3:z<13?4:z<14?5:z<15?20:z<16?26:z<17?32:38}
-function sprite(kind,count,size,dpr){
- var key=kind+count+'/'+size+'/'+dpr,c=sprites.get(key);if(c)return c;
- c=document.createElement('canvas');c.width=Math.round(size*dpr);c.height=Math.round(size*1.3*dpr);sprites.set(key,c);
- var im=new Image();im.onload=function(){c.getContext('2d').drawImage(im,0,0,c.width,c.height);queueDraw()};im.src=pinURL(count,kind);return c}
+/* Marker radius grows smoothly with zoom, and every marker is centred on its exact spot,
+   so nothing jumps or slides against the streets. */
+function radius(z){
+ var p=[[11,3],[14,5],[15,9.5],[17,13]];if(z<=11)return 3;if(z>=17)return 13;
+ for(var i=1;i<p.length;i++)if(z<=p[i][0])return p[i-1][1]+(p[i][1]-p[i-1][1])*(z-p[i-1][0])/(p[i][0]-p[i-1][0])}
+var COLOR={box:'#1d4f91',rough:'#b45309',hot:'#d0111f'};
+function badge(kind,count){
+ var key=kind+count,c=sprites.get(key);if(c)return c;
+ c=document.createElement('canvas');c.width=c.height=96;c.ready=false;sprites.set(key,c);
+ var im=new Image();im.onload=function(){c.getContext('2d').drawImage(im,0,0,96,96);c.ready=true;queueDraw()};
+ im.src='data:image/svg+xml;charset=UTF-8,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 32 32"><circle cx="16" cy="16" r="14.6" fill="'+COLOR[kind]+'" stroke="#fff" stroke-width="2.4"/>'+
+  (count>1?'<text x="16" y="21.6" text-anchor="middle" font-family="Arial,sans-serif" font-weight="700" font-size="16" fill="#fff">'+count+'</text>'
+   :'<rect x="8" y="10.4" width="16" height="11.4" rx="1.6" fill="#fff"/><path d="M9.2 12l6.8 5.4 6.8-5.4" fill="none" stroke="'+COLOR[kind]+'" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>')+'</svg>');
+ return c}
 /* ox,oy: where the world's corner falls on the canvas, in CSS pixels. */
 function paint(cv,w,h,zoom,ox,oy){
  var dpr=Math.min(window.devicePixelRatio||1,2),W=Math.round(w*dpr),H=Math.round(h*dpr);
  if(cv.width!==W||cv.height!==H){cv.width=W;cv.height=H;cv.style.width=w+'px';cv.style.height=h+'px'}
- var g=cv.getContext('2d'),scale=256*Math.pow(2,zoom),r=markerSize(zoom),pin=isPin(r),pad=r*1.4;
+ var g=cv.getContext('2d'),scale=256*Math.pow(2,zoom),r=radius(zoom),pad=r*1.6;
  g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,w,h);
  var layers={box:[],rough:[],hot:[]};
  for(var n=0;n<spots.length;n++){var s=spots[n];if(bkOnly&&!s.bk)continue;
   var x=s.x*scale+ox,y=s.y*scale+oy;if(x<-pad||y<-pad||x>w+pad||y>h+pad)continue;layers[s.kind].push(x,y,s)}
  ['box','rough','hot'].forEach(function(kind){
-  var a=layers[kind],q;if(!a.length)return;
-  if(pin){if(kind!=='hot')sortByY(a);
-   for(q=0;q<a.length;q+=3)g.drawImage(sprite(kind,shownIds(a[q+2]).length,r,dpr),a[q]-r/2,a[q+1]-r*1.23,r,r*1.3);return}
-  var R=kind==='hot'?r+2:r;g.beginPath();
+  var a=layers[kind],q,R=kind==='hot'?r*1.2+.6:r;if(!a.length)return;
+  if(r>=7){for(q=0;q<a.length;q+=3)g.drawImage(badge(kind,shownIds(a[q+2]).length),a[q]-R*1.08,a[q+1]-R*1.08,R*2.16,R*2.16);return}
+  g.beginPath();
   for(q=0;q<a.length;q+=3){g.moveTo(a[q]+R,a[q+1]);g.arc(a[q],a[q+1],R,0,6.2832)}
-  g.fillStyle=kind==='hot'?'#d0111f':boxBlue;g.fill();if(r>3||kind==='hot'){g.lineWidth=1;g.strokeStyle='#fff';g.stroke()}})}
-function sortByY(a){var t=[];for(var q=0;q<a.length;q+=3)t.push([a[q],a[q+1],a[q+2]]);t.sort(function(m,n){return m[1]-n[1]});
- t.forEach(function(m,k){a[k*3]=m[0];a[k*3+1]=m[1];a[k*3+2]=m[2]})}
+  g.fillStyle=kind==='hot'?COLOR.hot:COLOR.box;g.fill();if(r>3.2||kind==='hot'){g.lineWidth=Math.min(1.4,r/4);g.strokeStyle='#fff';g.stroke()}})}
 function queueDraw(){if(!drawFrame)drawFrame=requestAnimationFrame(function(){drawFrame=0;if(drawNow)drawNow()})}
 function curZoom(){return gmap?gmap.getZoom():lmap?lmap.getZoom():0}
 function hitSpot(lat,lng){
- var z=curZoom(),scale=256*Math.pow(2,z),w=world(lat,lng),r=markerSize(z),pin=isPin(r),best=null,min=Infinity;
+ var z=curZoom(),scale=256*Math.pow(2,z),w=world(lat,lng),reach=Math.max(radius(z)+8,17),best=null,min=Infinity;
  spots.forEach(function(s){if(bkOnly&&!s.bk)return;
-  var dx=(w[0]-s.x)*scale,dy=(w[1]-s.y)*scale,d;
-  if(pin){if(Math.abs(dx)>r/2+5||dy<-r*1.23-5||dy>8)return;d=Math.hypot(dx,dy+r*.75)}
-  else{d=Math.hypot(dx,dy);if(d>16)return}
+  var d=Math.hypot((w[0]-s.x)*scale,(w[1]-s.y)*scale);if(d>reach)return;
   if(s.kind==='hot')d-=4;if(d<min){min=d;best=s}});
  return best}
 function spotPopup(s){
@@ -146,15 +150,23 @@ function spotPopup(s){
  return '<b>'+ids.length+' boxes at this location</b><div class="pop-list" style="max-height:250px;overflow:auto">'+
   ids.map(function(id,k){return '<details'+(k===0?' open':'')+'><summary>Box '+(k+1)+'</summary>'+popupHTML(BOXES[id],id)+'</details>'}).join('')+'</div>'}
 function openSpot(s){
- setFollow(false);mapTouched=true;openPop=function(){return spotPopup(s)};var r=markerSize(curZoom()),up=isPin(r)?-r*1.2:-r;
+ setFollow(false);mapTouched=true;openPop=function(){return spotPopup(s)};var up=-radius(curZoom())-2;
  if(gmap){gInfo.close();gInfo.setOptions({content:openPop(),position:{lat:s.lat,lng:s.lng},pixelOffset:new google.maps.Size(0,up)});gInfo.open({map:gmap});makeRoom(s.lat,s.lng)}
  else{openLeaflet=L.popup({autoPan:false,offset:[0,up+7]}).setLatLng([s.lat,s.lng]).setContent(openPop()).openOn(lmap);makeRoom(s.lat,s.lng)}}
 function closePop(){openPop=null;if(gInfo)gInfo.close();if(lmap)lmap.closePopup()}
-/* Put a tapped marker low on the screen so its popup clears the top panel. */
+/* Leave the map where it is unless the popup would be cut off; then slide it just enough. */
 function makeRoom(lat,lng){
- var dy=-Math.round(mapEl.clientHeight*.3);showNote('');
- if(gmap){gmap.setCenter({lat:lat,lng:lng});gmap.panBy(0,dy)}
- else if(lmap){lmap.panTo([lat,lng],{animate:false});lmap.panBy([0,dy],{animate:false})}}
+ showNote('');
+ var c=gmap?gmap.getCenter():lmap.getCenter(),scale=256*Math.pow(2,curZoom()),W=mapEl.clientWidth,H=mapEl.clientHeight;
+ var k=world(gmap?c.lat():c.lat,gmap?c.lng():c.lng),p=world(lat,lng),x=(p[0]-k[0])*scale+W/2,y=(p[1]-k[1])*scale+H/2;
+ setTimeout(function(){
+  var el=document.querySelector('.gm-style-iw-c,.leaflet-popup-content-wrapper'),b=el?el.getBoundingClientRect():{width:270,height:300};
+  var half=b.width/2+10,need=b.height+46,panel=document.querySelector('.bar').getBoundingClientRect();
+  var top=x-half<panel.right?panel.bottom+6:8,dx=0,dy=0;
+  if(top+need>H-20)top=8;
+  if(y<top+need)dy=y-top-need;else if(y>H-20)dy=y-H+20;
+  if(x<half)dx=x-half;else if(x>W-half)dx=x-W+half;
+  if(!dx&&!dy)return;if(gmap)gmap.panBy(dx,dy);else if(lmap)lmap.panBy([dx,dy])},60)}
 function count(){var n=0;BOXES.forEach(function(b){if(!bkOnly||b[5])n++});
  ui('cnt').textContent=n.toLocaleString('en-US')+' boxes ('+(bkOnly?'Brooklyn':'five boroughs')+')'}
 
@@ -174,7 +186,7 @@ ui('askno').onclick=function(){ui('ask').hidden=true};
 function findMe(){
  mapTouched=false;modeTouched=false;setFollow(true);closePop();
  if(window.DeviceOrientationEvent&&DeviceOrientationEvent.requestPermission)DeviceOrientationEvent.requestPermission().catch(function(){});
- if(lastPos)goToMe();else showNote('Finding your location…');
+ if(lastPos){goToMe();setFollow(false)}else showNote('Finding your location…');
  startLocate()}
 function setFollow(on){followOn=on;ui('find').className=on?'on':'';ui('find').setAttribute('aria-pressed',String(on))}
 function goToMe(){
@@ -190,7 +202,7 @@ function onPos(p){
  var first=!lastPos;lastPos=p;ui('ask').hidden=true;
  if(p.coords.heading!==null&&!isNaN(p.coords.heading)&&p.coords.speed>.5)meHeading=p.coords.heading;
  updateMe();if(/location…$/.test(ui('note').textContent))showNote('');
- if(first)goToMe();else if(followOn)moveTo(p.coords.latitude,p.coords.longitude)}
+ if(first||followOn)goToMe();setFollow(false)}
 var headingAt=0;
 function onOrient(e){
  var h=e.webkitCompassHeading!==undefined?e.webkitCompassHeading:(e.alpha!==null&&e.absolute?360-e.alpha:null),now=Date.now();
@@ -226,7 +238,8 @@ startMap=function(){
  try{
   var v=mapView();
   gmap=new google.maps.Map(mapEl,{center:{lat:v[0],lng:v[1]},zoom:v[2],mapTypeControl:false,streetViewControl:false,fullscreenControl:false,
-   rotateControl:false,cameraControl:false,zoomControl:true,clickableIcons:false,tilt:0,gestureHandling:'greedy'});
+   rotateControl:false,cameraControl:false,zoomControl:true,clickableIcons:false,tilt:0,heading:0,gestureHandling:'greedy',
+   renderingType:'VECTOR',isFractionalZoomEnabled:true,tiltInteractionEnabled:false,headingInteractionEnabled:false});
   gInfo=new google.maps.InfoWindow({disableAutoPan:true});gInfo.addListener('closeclick',function(){openPop=null});
   gmap.addListener('dragstart',userMoved);
   gmap.addListener('click',function(e){mapTap(e.latLng.lat(),e.latLng.lng())});
@@ -235,13 +248,13 @@ startMap=function(){
   function view(){var p=ov.getProjection(),c=gmap.getCenter();if(!p||!c)return null;var d=p.fromLatLngToDivPixel(c);
    return d&&{c:c,x:d.x,y:d.y,z:gmap.getZoom(),w:mapEl.clientWidth,h:mapEl.clientHeight}}
   ov.draw=function(){
-   var a=view();if(!a)return;var mx=Math.round(a.w*.35),my=Math.round(a.h*.35),w=a.w+2*mx,h=a.h+2*my;
+   var a=view();if(!a)return;var mx=Math.round(a.w*.25),my=Math.round(a.h*.25),w=a.w+2*mx,h=a.h+2*my;
    var left=Math.round(a.x-w/2),top=Math.round(a.y-h/2),k=world(a.c.lat(),a.c.lng()),scale=256*Math.pow(2,a.z);
    cv.style.left=left+'px';cv.style.top=top+'px';
    paint(cv,w,h,a.z,a.x-left-k[0]*scale,a.y-top-k[1]*scale);drawn=a};
   ov.setMap(gmap);drawNow=function(){if(ov.getProjection())ov.draw()};
   gmap.addListener('bounds_changed',function(){ // redraw only once the drag nears the canvas edge
-   var a=view();if(!a)return;if(!drawn||a.z!==drawn.z||a.w!==drawn.w||a.h!==drawn.h||Math.abs(a.x-drawn.x)>a.w*.25||Math.abs(a.y-drawn.y)>a.h*.25)queueDraw()});
+   var a=view();if(!a)return;if(!drawn||a.z!==drawn.z||a.w!==drawn.w||a.h!==drawn.h||Math.abs(a.x-drawn.x)>a.w*.15||Math.abs(a.y-drawn.y)>a.h*.15)queueDraw()});
   google.maps.event.addListenerOnce(gmap,'tilesloaded',function(){if(!fallbackStarted)mapEl.dataset.mapEngine='google'});
   clearTimeout(mapTimer);drawPins();if(lastPos){updateMe();goToMe()}
  }catch(e){console.error(e);fallback()}};
@@ -265,7 +278,7 @@ function initL(){
 /* ---------- Shared pins and "often targeted" marks ----------
    Everybody with the page open sees changes at once. Each phone also keeps a copy,
    which it hands back if the server ever comes up empty. */
-var LIVE='wss://usps-map-live.onrender.com';
+var LIVE=''; // set to the live server's address once there is one
 var shared=new Map(),pending=new Map(),sock=null,sockRetry=1500,sockTimer=0,onlineCount=0;
 var openPop=null,openLeaflet=null,pinMarkers=new Map(),dropping=false,refToBox=new Map();
 BOXES.forEach(function(b,i){refToBox.set('b:'+b[4],i)});
@@ -282,7 +295,7 @@ function liveText(){
  allPins().forEach(function(){pins++});
  var up=sock&&sock.readyState===1;
  ui('live').innerHTML='<span style="color:#d0111f">&#9679;</span> '+hot.size+' often targeted &nbsp;<span style="color:#6d28d9">&#9733;</span> '+pins+(pins===1?' pin':' pins')+'<br>'+
-  (up?'Live, '+onlineCount+(onlineCount===1?' person':' people')+' on the map':pending.size?'Not sent yet, reconnecting…':'Connecting to shared pins…')}
+  (!LIVE?'Saved on this phone only':up?'Live, '+onlineCount+(onlineCount===1?' person':' people')+' on the map':pending.size?'Not sent yet, reconnecting…':'Connecting to shared pins…')}
 function allPins(){var ids=new Set([...shared.keys(),...pending.keys()].filter(function(id){return id[0]==='p'}));
  return [...ids].map(item).filter(function(x){return !x.del})}
 function change(x){pending.set(x.id,x);send(x);keep();applyShared([x.id])}
@@ -298,7 +311,7 @@ function refreshPop(){
  if(gmap&&gInfo&&gInfo.get('map')){if(h)gInfo.setContent(h);else gInfo.close()}
  else if(lmap&&openLeaflet){var o=(openLeaflet.getPopup&&openLeaflet.getPopup())||openLeaflet;if(o.isOpen()){if(h)o.setContent(h);else lmap.closePopup()}}}
 function connectLive(){
- clearTimeout(sockTimer);if(document.hidden||(sock&&sock.readyState<2))return;
+ clearTimeout(sockTimer);if(!LIVE||document.hidden||(sock&&sock.readyState<2))return;
  var s;try{s=sock=new WebSocket(LIVE)}catch(e){return}
  s.onmessage=function(ev){
   var m;try{m=JSON.parse(ev.data)}catch(e){return}
