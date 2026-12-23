@@ -48,6 +48,14 @@ body:has(#gridpanel:not([hidden])) #note{bottom:auto;top:161px;transform:none}
 .pop a{display:inline-block;margin:6px 8px 2px 0;padding:9px 12px;border-radius:6px;background:#1d4f91;color:#fff!important;font-weight:600;text-decoration:none}
 .pop a.alt{background:#e8eef6;color:#1d4f91!important}
 .pop-list details{border-top:1px solid #dde3ea;padding:6px 0}.pop-list summary{cursor:pointer;font-weight:600}
+.pop button{display:block;box-sizing:border-box;width:100%;min-height:42px;margin-top:8px;border:2px solid #d0111f;border-radius:6px;background:#fff;color:#b00d1a;font:600 15px system-ui,-apple-system,sans-serif;cursor:pointer}
+.pop button.on{background:#d0111f;color:#fff}
+.pop button.plain{border-color:#c5ccd4;color:#263547}
+.pop input{box-sizing:border-box;width:100%;margin-top:6px;padding:9px;border:1px solid #c5ccd4;border-radius:6px;font:16px system-ui,-apple-system,sans-serif}
+.hotmark{display:inline-block;padding:1px 8px;border-radius:4px;background:#d0111f;color:#fff;font-weight:600;font-size:13px}
+#drop{position:absolute;z-index:1000;bottom:92px;right:12px;height:56px;border-radius:28px;border:1px solid #6d28d9;background:#6d28d9;color:#fff;font:15px system-ui,-apple-system,sans-serif;padding:0 18px;box-shadow:0 2px 8px rgba(0,0,0,.3)}
+#drop.on{background:#fff;color:#6d28d9}
+#live{font-size:12px;color:#3c4a5b;margin-top:5px}
 </style>
 </head>
 <body>
@@ -56,7 +64,9 @@ body:has(#gridpanel:not([hidden])) #note{bottom:auto;top:161px;transform:none}
 <div class="bar"><b>USPS collection boxes</b><span id="cnt" aria-live="polite">Loading boxes…</span><br>
 <button id="bk" class="on">Brooklyn</button> <button id="all">All NYC</button>
 <input type="checkbox" id="c0" checked hidden>
-<input type="checkbox" id="c1" checked hidden></div>
+<input type="checkbox" id="c1" checked hidden>
+<div id="live" role="status">Connecting to shared pins…</div></div>
+<button id="drop" type="button" aria-pressed="false">Drop a pin</button>
 <button id="follow" aria-pressed="false">&#8982; My location</button>
 <div id="note" role="status"></div>
 <div id="tools">
@@ -89,10 +99,10 @@ function popupHTML(b,i){
  // For a rough position, send Google the street address instead of the point.
  var q=encodeURIComponent(rough&&s?s[0]+', New York '+String(b[4]).slice(0,5):b[0]+','+b[1]);
  return '<div class="pop"><b>'+(s?escapeHTML(s[0]):'USPS box')+'</b>'+
-  '<div class="when">'+(b[3]?'Pickup:<br>'+pickup(b[3]):'Pickup times not listed')+'</div>'+
+  '<div class="when">'+(isHot('b:'+b[4])?'<span class="hotmark">Often targeted</span><br>':'')+(b[3]?'Pickup:<br>'+pickup(b[3]):'Pickup times not listed')+'</div>'+
   (rough?'<div class="rough">Pin position is approximate. Go by the street address.</div>':'')+
   '<a target="_blank" rel="noreferrer" href="https://www.google.com/maps/dir/?api=1&destination='+q+'">Directions</a>'+
-  '<a class="alt" target="_blank" rel="noreferrer" href="https://www.google.com/maps/search/?api=1&query='+q+'">Open in Maps</a></div>'}
+  '<a class="alt" target="_blank" rel="noreferrer" href="https://www.google.com/maps/search/?api=1&query='+q+'">Open in Maps</a>'+targetButton('b:'+b[4])+'</div>'}
 
 /* ---------- locate / follow shared ---------- */
 function startLocate(){
@@ -147,15 +157,16 @@ function boxKey(b){return b[0]+','+b[1]}
 var roughSpots=new Set();
 (function(){var first=new Map();
  BOXES.forEach(function(b,i){
+  if(b[6])roughSpots.add(boxKey(b));
   var k=boxKey(b),a=STREETS[i]&&STREETS[i][0].replace(/\s+(Frnt|Ste|Unit|Apt|Fl|Lbby|Bsmt)\b.*$/i,'');
   if(!a)return;if(!first.has(k))first.set(k,a);else if(first.get(k)!==a)roughSpots.add(k)})})();
 /* Small dots when zoomed out, mailbox pins up close. Pin height = size * 1.3. */
 var pinCache={};
 function isPin(size){return size>=16}
-function pinURL(count,rough){
- var key=count+'|'+rough;if(pinCache[key])return pinCache[key];
- var c=rough?'#b45309':'#1d4f91';
- var glyph=count>1?'<text x="20" y="25.5" text-anchor="middle" font-family="Arial,sans-serif" font-weight="700" font-size="'+(count>9?14:17)+'" fill="'+c+'">'+count+'</text>'
+function pinURL(count,kind){
+ var key=count+'|'+kind;if(pinCache[key])return pinCache[key];
+ var c={box:'#1d4f91',rough:'#b45309',hot:'#d0111f',pin:'#6d28d9',pinhot:'#d0111f'}[kind];
+ var glyph=kind==='pin'||kind==='pinhot'?'<path d="M20 10.5l2.7 5.9 6.4.7-4.8 4.3 1.4 6.3-5.7-3.2-5.7 3.2 1.4-6.3-4.8-4.3 6.4-.7z" fill="'+c+'"/>':count>1?'<text x="20" y="25.5" text-anchor="middle" font-family="Arial,sans-serif" font-weight="700" font-size="'+(count>9?14:17)+'" fill="'+c+'">'+count+'</text>'
   :'<rect x="11.5" y="13.5" width="17" height="12.5" rx="1.8" fill="'+c+'"/><path d="M12.6 15l7.4 6 7.4-6" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>';
  var svg='<svg xmlns="http://www.w3.org/2000/svg" width="80" height="104" viewBox="0 0 40 52"><ellipse cx="20" cy="49.5" rx="7" ry="2" fill="#000" fill-opacity=".22"/>'+
   '<path d="M20 49C17 40 3 32 3 19a17 17 0 0 1 34 0c0 13-14 21-17 30z" fill="'+c+'" stroke="#fff" stroke-width="2"/><circle cx="20" cy="19.5" r="12.6" fill="#fff"/>'+glyph+'</svg>';
@@ -206,8 +217,8 @@ function initG(){
    rotateControl:false,tilt:0,gestureHandling:'greedy'
   });
   gmap.addListener('dragstart',mapDragged);
-  gmap.addListener('click',function(e){if(e.latLng)gridTap(e.latLng.lat(),e.latLng.lng())});
-  gInfo=new google.maps.InfoWindow();
+  gmap.addListener('click',function(e){if(e.latLng)mapTap(e.latLng.lat(),e.latLng.lng(),e)});
+  gInfo=new google.maps.InfoWindow({disableAutoPan:true});
   gProjection=new google.maps.OverlayView();
   gProjection.onAdd=function(){};gProjection.draw=queueArea;gProjection.onRemove=function(){};
   gProjection.setMap(gmap);
@@ -217,6 +228,7 @@ function initG(){
    if(!fallbackStarted)mapEl.dataset.mapEngine='google';
   });
   clearTimeout(googleLoadTimer);
+  drawPins();
   if(lastPos){updateMe();placeFirstFix()}
   if(sharedBounds){paintGrid();fitShared()}
  }catch(e){fallback()}
@@ -226,11 +238,11 @@ function drawG(){
  var b=gmap.getBounds();if(!b)return;
  var sw=b.getSouthWest(),ne=b.getNorthEast();
  drawVisible(gmap.getZoom(),sw.lat(),sw.lng(),ne.lat(),ne.lng(),function(i,b,size,count){
-  function icon(r){return isPin(r)?{url:pinURL(count,roughSpots.has(boxKey(b))),scaledSize:new google.maps.Size(r,r*1.3),anchor:new google.maps.Point(r/2,r*1.23)}:{path:google.maps.SymbolPath.CIRCLE,scale:r,fillColor:boxBlue,fillOpacity:1,strokeColor:'#fff',strokeWeight:1}}
+  function icon(r){return isPin(r)?{url:pinURL(count,boxKind(b)),scaledSize:new google.maps.Size(r,r*1.3),anchor:new google.maps.Point(r/2,r*1.23)}:{path:google.maps.SymbolPath.CIRCLE,scale:spotHot(b)?r+2:r,fillColor:spotHot(b)?'#d0111f':boxBlue,fillOpacity:1,strokeColor:'#fff',strokeWeight:1}}
   var m=new google.maps.Marker({position:{lat:b[0],lng:b[1]},map:gmap,optimized:true,
-   title:STREETS[i]?'USPS box, '+STREETS[i][0]:'USPS box',icon:icon(size),zIndex:1});
-  m.addListener('click',function(){setFollow(false);gInfo.setContent(locationPopup(b,i));gInfo.open(gmap,m)});
-  return {size:size,resize:function(r){this.size=r;m.setIcon(icon(r))},
+   title:STREETS[i]?'USPS box, '+STREETS[i][0]:'USPS box',icon:icon(size),zIndex:spotHot(b)?2:1});
+  m.addListener('click',function(){setFollow(false);openPop=function(){return locationPopup(b,i)};gInfo.setContent(openPop());gInfo.open(gmap,m);makeRoom(b[0],b[1])});
+  return {size:size,resize:function(r){this.size=r;m.setIcon(icon(r))},recolor:function(){m.setIcon(icon(this.size));m.setZIndex(spotHot(b)?2:1)},
    remove:function(){if(gInfo.get('anchor')===m)gInfo.close();google.maps.event.clearInstanceListeners(m);m.setMap(null)}}
  })
 }
@@ -261,7 +273,7 @@ function applyFilters(){if(!sharedBounds)invalidateLink();selectBoxes();if(gmap)
 var lmap=null,lMe=null,lMeAcc=null;
 function fallback(){
  if(fallbackStarted)return;
- fallbackStarted=true;clearTimeout(googleLoadTimer);clearMarkers();
+ fallbackStarted=true;clearTimeout(googleLoadTimer);clearMarkers();clearPins();
  if(gProjection)gProjection.setMap(null);gProjection=null;queueArea();
  if(gmap)google.maps.event.clearInstanceListeners(gmap);
  if(me)me.setMap(null);if(meAcc)meAcc.setMap(null);
@@ -279,8 +291,8 @@ function initL(){
  lmap=L.map(mapEl,{zoomControl:true,preferCanvas:true}).setView([c.lat,c.lng],mapZoom());
  L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager_labels_under/{z}/{x}/{y}{r}.png',{maxZoom:20,attribution:'&copy; OpenStreetMap &copy; CARTO'}).addTo(lmap);
  lmap.on('dragstart',mapDragged);
- lmap.on('click',function(e){gridTap(e.latlng.lat,e.latlng.lng)});
- lmap.on('moveend',drawL);lmap.on('move zoom resize',queueArea);drawL();mapEl.dataset.mapEngine='leaflet';
+ lmap.on('click',function(e){mapTap(e.latlng.lat,e.latlng.lng)});
+ lmap.on('moveend',drawL);lmap.on('move zoom resize',queueArea);drawL();mapEl.dataset.mapEngine='leaflet';drawPins();
  if(lastPos){updateMe();placeFirstFix()}
  if(sharedBounds){paintGrid();fitShared()}
 }
@@ -289,14 +301,14 @@ function drawL(){
  var b=lmap.getBounds(),zoom=lmap.getZoom();
  drawVisible(zoom,b.getSouth(),b.getWest(),b.getNorth(),b.getEast(),function(i,b,size,count){
   function make(r){
-   var m=isPin(r)?L.marker([b[0],b[1]],{icon:L.icon({iconUrl:pinURL(count,roughSpots.has(boxKey(b))),iconSize:[r,r*1.3],iconAnchor:[r/2,r*1.23],popupAnchor:[0,-r*1.1]})})
-    :L.circleMarker([b[0],b[1]],{radius:r,weight:1,color:'#fff',fillColor:boxBlue,fillOpacity:1,bubblingMouseEvents:false});
-   m.on('click',function(){setFollow(false)});
-   return m.bindPopup(function(){return locationPopup(b,i)}).addTo(lmap)}
+   var m=isPin(r)?L.marker([b[0],b[1]],{icon:L.icon({iconUrl:pinURL(count,boxKind(b)),iconSize:[r,r*1.3],iconAnchor:[r/2,r*1.23],popupAnchor:[0,-r*1.1]})})
+    :L.circleMarker([b[0],b[1]],{radius:spotHot(b)?r+2:r,weight:1,color:'#fff',fillColor:spotHot(b)?'#d0111f':boxBlue,fillOpacity:1,bubblingMouseEvents:false});
+   m.on('click',function(){setFollow(false)});m.on('popupopen',function(){openPop=function(){return locationPopup(b,i)};openLeaflet=m;makeRoom(b[0],b[1])});
+   return m.bindPopup(function(){return locationPopup(b,i)},{autoPan:false}).addTo(lmap)}
   var m=make(size);
   return {size:size,resize:function(r){
-    if(isPin(this.size)||isPin(r)){var open=m.isPopupOpen();m.remove();m=make(r);if(open)m.openPopup()}else m.setRadius(r);
-    this.size=r},remove:function(){m.remove()}}
+    if(isPin(this.size)||isPin(r)){var open=m.isPopupOpen();m.remove();m=make(r);if(open)m.openPopup()}else m.setRadius(spotHot(b)?r+2:r);
+    this.size=r},recolor:function(){if(isPin(this.size))m.setIcon(L.icon({iconUrl:pinURL(count,boxKind(b)),iconSize:[this.size,this.size*1.3],iconAnchor:[this.size/2,this.size*1.23],popupAnchor:[0,-this.size*1.1]}));else m.setStyle({fillColor:spotHot(b)?'#d0111f':boxBlue}).setRadius(spotHot(b)?this.size+2:this.size)},remove:function(){m.remove()}}
  })
 }
 var oldUpdateMe=updateMe;
@@ -308,6 +320,11 @@ updateMe=function(){
   else{lMe.setLatLng(ll);lMe.setIcon(ic);lMeAcc.setLatLng(ll);lMeAcc.setRadius(lastPos.coords.accuracy)}}
  oldUpdateMe()};
 
+/* Put a tapped marker low on the screen so its popup clears the top panel. */
+function makeRoom(lat,lng){
+ var dy=-Math.round(mapEl.clientHeight*.27);ui('note').style.display='none';
+ if(gmap){gmap.setCenter({lat:lat,lng:lng});gmap.panBy(0,dy)}
+ else if(lmap){lmap.panTo([lat,lng],{animate:false});lmap.panBy([0,dy],{animate:false})}}
 function showNote(t){var n=document.getElementById('note');n.textContent=t;n.style.display='block'}
 
 /* ---------- Select, create and share a map area ---------- */
@@ -342,6 +359,7 @@ function shareURL(r){
 function mapDragged(){mapTouched=true;if(followOn)setFollow(false)}
 function toggleGrid(){
  if(!gmap&&!lmap)return;
+ setDrop(false);
  if(gridStage==='first'||gridStage==='second'){clearGrid();return}
  if(sharedBounds){sharedBounds=null;history.replaceState(null,'',location.pathname+location.search);selectBoxes()}
  setFollow(false);mapTouched=true;gridStage='first';firstCorner=area=null;currentShareURL='';
@@ -460,12 +478,129 @@ ui('gridshare').onclick=async function(){
  catch(e){if(e.name!=='AbortError')ui('gridhint').textContent='Sharing unavailable. Use Copy link.'}
 };
 
+/* ---------- Shared pins and "often targeted" marks ----------
+   Everybody with the page open sees changes at once. Each phone also keeps a copy,
+   which it hands back if the server ever comes up empty. */
+var LIVE='wss://usps-map-live.onrender.com';
+var shared=new Map(),pending=new Map(),sock=null,sockRetry=1500,sockTimer=0,onlineCount=0;
+var openPop=null,openLeaflet=null,pinMarkers=new Map(),dropping=false,refToBox=new Map();
+BOXES.forEach(function(b,i){refToBox.set('b:'+b[4],i)});
+try{JSON.parse(localStorage.getItem('usps-shared')||'[]').forEach(function(x){shared.set(x.id,x)});
+ JSON.parse(localStorage.getItem('usps-pending')||'[]').forEach(function(x){pending.set(x.id,x)})}catch(e){}
+function keep(){try{localStorage.setItem('usps-shared',JSON.stringify([...shared.values()]));
+ localStorage.setItem('usps-pending',JSON.stringify([...pending.values()]))}catch(e){}}
+function item(id){return pending.get(id)||shared.get(id)}
+function isHot(id){var x=item(id);return !!(x&&x.hot&&!x.del)}
+function spotHot(b){return (sameLocation.get(boxKey(b))||[]).some(function(i){return isHot('b:'+BOXES[i][4])})}
+function boxKind(b){return spotHot(b)?'hot':roughSpots.has(boxKey(b))?'rough':'box'}
+function targetButton(id){var on=isHot(id);
+ return '<button type="button" class="'+(on?'on':'')+'" aria-pressed="'+on+'" data-act="hot" data-id="'+id+'">'+(on?'Often targeted (tap to undo)':'Mark as often targeted')+'</button>'}
+function liveText(){
+ var hot=new Set(),pins=0;[...shared.keys(),...pending.keys()].forEach(function(id){if(isHot(id))hot.add(id)});
+ allPins().forEach(function(){pins++});
+ var up=sock&&sock.readyState===1;
+ ui('live').innerHTML='<span style="color:#d0111f">&#9679;</span> '+hot.size+' often targeted &nbsp;<span style="color:#6d28d9">&#9733;</span> '+pins+(pins===1?' pin':' pins')+'<br>'+
+  (up?'Live, '+onlineCount+(onlineCount===1?' person':' people')+' on the map':pending.size?'Not sent yet, reconnecting…':'Connecting to shared pins…')}
+function allPins(){var ids=new Set([...shared.keys(),...pending.keys()].filter(function(id){return id[0]==='p'}));
+ return [...ids].map(item).filter(function(x){return !x.del})}
+function change(x){pending.set(x.id,x);send(x);keep();applyShared([x.id])}
+function send(x){if(sock&&sock.readyState===1)sock.send(JSON.stringify({t:'set',item:x}))}
+function applyShared(ids){
+ ids.forEach(function(id){
+  if(id[0]!=='b')return;var i=refToBox.get(id);if(i===undefined)return;
+  var same=sameLocation.get(boxKey(BOXES[i])),m=same&&rendered.get(same[0]);if(m)m.recolor()});
+ if(ids.some(function(id){return id[0]==='p'}))drawPins();
+ liveText();refreshPop()}
+function refreshPop(){
+ if(!openPop)return;var f=document.activeElement;if(f&&f.id==='pinnote')return; // somebody is typing
+ var h=openPop();
+ if(gmap&&gInfo&&gInfo.get('map')){if(h)gInfo.setContent(h);else gInfo.close()}
+ else if(lmap&&openLeaflet&&openLeaflet.isPopupOpen()){if(h)openLeaflet.setPopupContent(h);else lmap.closePopup()}}
+function connectLive(){
+ clearTimeout(sockTimer);if(document.hidden||(sock&&sock.readyState<2))return;
+ var s;try{s=sock=new WebSocket(LIVE)}catch(e){return}
+ s.onmessage=function(ev){
+  var m;try{m=JSON.parse(ev.data)}catch(e){return}
+  if(m.t==='online'){onlineCount=m.n;liveText();return}
+  if(m.t!=='all'&&m.t!=='items')return;
+  if(m.t==='all'){
+   sockRetry=1500;var have=new Map(m.items.map(function(x){return [x.id,x]}));
+   var back=[...shared.values()].filter(function(x){var y=have.get(x.id);return !y||y.ts<x.ts});
+   if(back.length)s.send(JSON.stringify({t:'restore',items:back}));
+   pending.forEach(send)}
+  m.items.forEach(function(x){var old=shared.get(x.id);if(!old||x.ts>=old.ts)shared.set(x.id,x);
+   if(m.t==='items'&&pending.has(x.id)&&sameItem(pending.get(x.id),x))pending.delete(x.id)});
+  keep();applyShared(m.items.map(function(x){return x.id}))};
+ s.onclose=function(){if(sock!==s)return;sock=null;liveText();if(!document.hidden){sockTimer=setTimeout(connectLive,sockRetry);sockRetry=Math.min(sockRetry*1.7,15000)}}}
+function sameItem(a,b){return !!a.del===!!b.del&&!!a.hot===!!b.hot&&(a.note||'')===(b.note||'')&&(a.addr||'')===(b.addr||'')}
+document.addEventListener('visibilitychange',function(){if(!document.hidden){sockRetry=1500;connectLive()}});
+window.addEventListener('online',connectLive);
+
+function pinPopup(id){
+ var x=item(id);if(!x||x.del)return '';
+ var q=x.lat+','+x.lng;
+ return '<div class="pop"><b>'+escapeHTML(x.addr||'Dropped pin')+'</b>'+
+  '<div class="when">'+(x.hot?'<span class="hotmark">Often targeted</span><br>':'')+(x.note?escapeHTML(x.note):'')+'</div>'+
+  '<input id="pinnote" maxlength="140" placeholder="Add a note for everyone" aria-label="Note" value="'+escapeHTML(x.note||'')+'">'+
+  '<button type="button" class="plain" data-act="note" data-id="'+id+'">Save note</button>'+targetButton(id)+
+  '<a target="_blank" rel="noreferrer" href="https://www.google.com/maps/dir/?api=1&destination='+q+'">Directions</a>'+
+  '<button type="button" class="plain" data-act="del" data-id="'+id+'">Remove pin</button></div>'}
+document.addEventListener('click',function(e){
+ var t=e.target.closest&&e.target.closest('[data-act]');if(!t)return;
+ e.stopPropagation(); // the map must not treat this as a tap on the map
+ var id=t.dataset.id,x=Object.assign({id:id},item(id));delete x.ts;
+ if(t.dataset.act==='hot'){x.hot=!x.hot;t.blur();var n=ui('pinnote');if(n&&id[0]==='p'){x.note=n.value.trim();n.blur()}change(x)}
+ else if(t.dataset.act==='note'){var f=ui('pinnote');x.note=f.value.trim();f.blur();change(x)}
+ else if(t.dataset.act==='del'){
+  if(!t.dataset.sure){t.dataset.sure='1';t.textContent='Tap again to remove for everyone';return}
+  change({id:id,del:true})}
+},true);
+function clearPins(){pinMarkers.forEach(function(m){m.remove()});pinMarkers.clear()}
+function drawPins(){
+ if(!gmap&&!lmap)return;var live=new Set();
+ allPins().forEach(function(x){
+  live.add(x.id);var url=pinURL(1,x.hot?'pinhot':'pin'),m=pinMarkers.get(x.id);
+  if(m){if(m.url!==url){m.url=url;m.icon(url)}return}
+  pinMarkers.set(x.id,gmap?gPin(x,url):lPin(x,url))});
+ pinMarkers.forEach(function(m,id){if(!live.has(id)){m.remove();pinMarkers.delete(id)}})}
+function gPin(x,url){
+ function icon(u){return {url:u,scaledSize:new google.maps.Size(40,52),anchor:new google.maps.Point(20,49)}}
+ var m=new google.maps.Marker({map:gmap,position:{lat:x.lat,lng:x.lng},icon:icon(url),zIndex:500,title:'Dropped pin'});
+ var show=function(){setFollow(false);openPop=function(){return pinPopup(x.id)};gInfo.setContent(openPop());gInfo.open(gmap,m);makeRoom(x.lat,x.lng)};
+ m.addListener('click',show);
+ return {url:url,show:show,icon:function(u){m.setIcon(icon(u))},remove:function(){google.maps.event.clearInstanceListeners(m);m.setMap(null)}}}
+function lPin(x,url){
+ function icon(u){return L.icon({iconUrl:u,iconSize:[40,52],iconAnchor:[20,49],popupAnchor:[0,-44]})}
+ var m=L.marker([x.lat,x.lng],{icon:icon(url),zIndexOffset:500}).addTo(lmap).bindPopup(function(){return pinPopup(x.id)},{autoPan:false});
+ m.on('popupopen',function(){openPop=function(){return pinPopup(x.id)};openLeaflet=m;makeRoom(x.lat,x.lng)});m.on('click',function(){setFollow(false)});
+ return {url:url,show:function(){m.openPopup()},icon:function(u){m.setIcon(icon(u))},remove:function(){m.remove()}}}
+function setDrop(on){
+ dropping=on;var b=ui('drop');b.className=on?'on':'';b.textContent=on?'Cancel pin':'Drop a pin';b.setAttribute('aria-pressed',String(on));
+ if(gmap)gmap.setOptions({draggableCursor:on?'crosshair':null,clickableIcons:!on});if(lmap)mapEl.style.cursor=on?'crosshair':'';
+ if(on){if(gridStage==='first'||gridStage==='second')clearGrid();setFollow(false);showNote('Tap the map where the pin should go.')}
+ else if(ui('note').textContent.startsWith('Tap the map'))ui('note').style.display='none'}
+ui('drop').onclick=function(){setDrop(!dropping)};
+function mapTap(lat,lng){
+ if(!dropping){gridTap(lat,lng);return}
+ setDrop(false);
+ if(!(lat>40&&lat<41.5&&lng>-75&&lng<-73)){showNote('Pins can only go in the New York area.');return}
+ var id='p:'+Date.now().toString(36)+Math.random().toString(36).slice(2,8).padEnd(6,'0');
+ change({id:id,lat:+lat.toFixed(6),lng:+lng.toFixed(6),note:'',addr:'',hot:false});
+ var m=pinMarkers.get(id);if(m)m.show();
+ // Nearest street address, from NYC Planning's free lookup.
+ fetch('https://geosearch.planninglabs.nyc/v2/reverse?size=1&point.lat='+lat.toFixed(6)+'&point.lon='+lng.toFixed(6))
+  .then(function(r){return r.json()}).then(function(d){
+   var p=d.features&&d.features[0]&&d.features[0].properties,x=item(id);if(!p||!p.name||!x||x.del)return;
+   x=Object.assign({},x);delete x.ts;
+   x.addr='Near '+p.name.toLowerCase().replace(/(^|\s)[a-z]/g,function(c){return c.toUpperCase()})+(p.borough?', '+p.borough:'');change(x)
+  }).catch(function(){})}
+
 /* ---------- wire up ---------- */
 document.getElementById('bk').onclick=function(){modeTouched=true;mapTouched=true;setFollow(false);setMode(true)};
 document.getElementById('all').onclick=function(){modeTouched=true;mapTouched=true;setFollow(false);setMode(false)};
 document.getElementById('c0').onchange=applyFilters;
 document.getElementById('c1').onchange=applyFilters;
-readShare();gridUI();selectBoxes();
+readShare();gridUI();selectBoxes();liveText();connectLive();
 
 window.gm_authFailure=function(){fallback()};
 var gs=document.createElement('script');

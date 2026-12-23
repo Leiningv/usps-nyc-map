@@ -1,0 +1,21 @@
+databases:
+  - name: usps-map-db
+    plan: free
+    region: virginia
+services:
+  - type: web
+    name: usps-map-live
+    runtime: node
+    plan: free
+    region: virginia
+    rootDir: server
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: usps-map-db
+          property: connectionString
+      - key: ALLOWED_ORIGINS
+        value: https://leiningv.github.io

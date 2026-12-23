@@ -19,7 +19,7 @@ def km(a, b):
 
 
 def lookup(address, zipcode):
-    url = API + urllib.parse.urlencode({"text": f"{address}, NY {zipcode}", "size": 5})
+    url = API + urllib.parse.urlencode({"text": f"{address}, NY {zipcode}", "size": 20})
     for attempt in range(3):
         try:
             with urllib.request.urlopen(url, timeout=20) as r:
@@ -31,17 +31,35 @@ def lookup(address, zipcode):
     return []
 
 
+WORDS = {"ave": "avenue", "st": "street", "rd": "road", "blvd": "boulevard", "pkwy": "parkway",
+         "pl": "place", "ln": "lane", "dr": "drive", "ter": "terrace", "plz": "plaza", "sq": "square",
+         "e": "east", "w": "west", "n": "north", "s": "south", "saint": "street", "saints": "street"}
+
+
+def street(name):
+    words = re.sub(r"\b(\d+)(st|nd|rd|th)\b", r"\1", name.lower()).split()
+    return [WORDS.get(w, w) for w in words]
+
+
 def pick(features, address, zipcode, old):
     number = re.sub(r"\D", "", address.split()[0])
+    name = street(address.split(" ", 1)[1]) if " " in address else []
+    near = []
     for f in features:
         p = f["properties"]
         lon, lat = f["geometry"]["coordinates"]
-        if (p.get("accuracy") == "point"
-                and re.sub(r"\D", "", p.get("housenumber", "")) == number
-                and p.get("postalcode") == zipcode
-                and km((lat, lon), old) < 6):
+        found = re.sub(r"\D", "", p.get("housenumber", ""))
+        away = km((lat, lon), old)
+        if p.get("accuracy") != "point" or not found or not number or away > 6:
+            continue
+        same_zip, same_street = p.get("postalcode") == zipcode, street(p.get("street", "")) == name
+        if found == number and (same_zip or (same_street and away < 2.5)):
             return round(lat, 6), round(lon, 6)
-    return None
+        gap = abs(int(found) - int(number))
+        if same_street and same_zip and gap <= 8 and gap % 2 == 0:
+            near.append((gap, round(lat, 6), round(lon, 6)))
+    # Otherwise the building next door, on the same side of the same street.
+    return min(near)[1:] if near else None
 
 
 def main():
@@ -64,6 +82,7 @@ def main():
                 fixed += 1
             else:
                 failed += 1
+                boxes[i].append(1)  # tells the map this position is only approximate
                 print("kept as is:", address, zipcode)
             time.sleep(0.1)
     dump = lambda x: json.dumps(x, separators=(",", ":"))
