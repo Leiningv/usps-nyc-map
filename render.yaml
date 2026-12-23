@@ -18,4 +18,4 @@ services:
           name: usps-map-db
           property: connectionString
       - key: ALLOWED_ORIGINS
-        value: https://leiningv.github.io
+        value: https://nyc-mailbox-map.onrender.com,https://leiningv.github.io
