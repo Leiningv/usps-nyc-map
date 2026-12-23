@@ -51,6 +51,8 @@ jobs:
           print("nyc",len(rows),"brooklyn",sum(r[5] for r in rows))
 
           PY
+      - name: Fix boxes that share a placeholder position
+        run: python tools/fix_positions.py
       - name: Commit if changed
         run: |
           git config user.name "usps-map-bot"
