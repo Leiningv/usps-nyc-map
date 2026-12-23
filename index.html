@@ -73,7 +73,7 @@ body:has(#gridpanel:not([hidden])) #note{bottom:auto;top:161px;transform:none}
  </div>
  <button id="gridpick" type="button" aria-expanded="false">Select area</button>
 </div>
-<script src="4-data.js?v=202612230900"></script>
+<script src="4-data.js?v=202612230906"></script>
 <script>
 var GKEY='AIzaSyDgpbrnkRo9Z8fj23NFsdPAq2lhAKshFvQ';
 var bkOnly=true, modeTouched=false, mapTouched=false, followOn=false, watchId=null, fallbackStarted=false;
@@ -270,8 +270,8 @@ function fallback(){
  var clean=document.createElement('div');clean.id='map';clean.dataset.mapVersion=mapEl.dataset.mapVersion;
  clean.dataset.mapEngine='fallback-loading';mapEl.replaceWith(clean);mapEl=clean;
  showNote('Google Maps unavailable here. Using backup street map.');
- var l=document.createElement('link');l.rel='stylesheet';l.href='6-leaflet.css?v=202612230900';document.head.appendChild(l);
- var s=document.createElement('script');s.src='5-leaflet.js?v=202612230900';s.onload=initL;
+ var l=document.createElement('link');l.rel='stylesheet';l.href='6-leaflet.css?v=202612230906';document.head.appendChild(l);
+ var s=document.createElement('script');s.src='5-leaflet.js?v=202612230906';s.onload=initL;
  s.onerror=function(){showNote('The map could not load. Reload to try again.')};document.body.appendChild(s)
 }
 function initL(){
