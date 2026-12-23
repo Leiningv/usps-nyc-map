@@ -19,7 +19,6 @@ body,button,input{font:15px/1.4 system-ui,-apple-system,sans-serif}
 .bar #find.on{background:#1a73e8;color:#fff}
 .bar #drop{border-color:#6d28d9;color:#6d28d9;font-weight:600}
 .bar #drop.on{background:#6d28d9;color:#fff}
-#live{font-size:12px;color:#3c4a5b;margin-top:6px}
 #note{position:absolute;z-index:1000;bottom:28px;left:12px;max-width:calc(100% - 90px);background:#fff;border:1px solid #111;border-radius:6px;padding:6px 10px;font-size:14px;pointer-events:none}
 #ask{position:absolute;inset:0;z-index:2000;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(10,20,35,.55)}
 #ask div{background:#fff;border-radius:12px;padding:20px;max-width:320px;color:#17263a}
@@ -46,9 +45,7 @@ function initG(){gReady=true;if(startMap)startMap()}
 <body>
 <div id="map" data-map-engine="loading"></div>
 <div class="bar"><b>USPS collection boxes</b><span id="cnt" aria-live="polite">Loading boxes…</span>
-<div class="row"><button id="bk" type="button" class="on">Brooklyn</button><button id="all" type="button">All NYC</button></div>
-<div class="row"><button id="find" type="button" aria-pressed="false">Find me</button><button id="drop" type="button" aria-pressed="false">Drop a pin</button></div>
-<div id="live" role="status"></div></div>
+<div class="row"><button id="find" type="button" aria-pressed="false">Find me</button><button id="drop" type="button" aria-pressed="false">Drop a pin</button></div></div>
 <div id="note" role="status" hidden></div>
 <div id="ask" role="dialog" aria-modal="true" aria-labelledby="askh" hidden><div><h1 id="askh">Please share your location</h1>
 <p id="askp">The map needs it to show where you are and which boxes are near you.</p>
@@ -57,7 +54,7 @@ function initG(){gReady=true;if(startMap)startMap()}
 <script>
 var ui=function(id){return document.getElementById(id)};
 var mapEl=ui('map'),gmap=null,gInfo=null,lmap=null;
-var bkOnly=true,modeTouched=false,mapTouched=false,followOn=false,watchId=null,fallbackStarted=false;
+var bkOnly=false,mapTouched=false,followOn=false,watchId=null,fallbackStarted=false;
 var lastPos=null,meHeading=null,boxBlue='#1d4f91';
 function escapeHTML(v){return String(v).replace(/[&<>"']/g,function(c){
  return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
@@ -179,7 +176,7 @@ function makeRoom(lat,lng){
   if(x<half)dx=x-half;else if(x>W-half)dx=x-W+half;
   if(!dx&&!dy)return;if(gmap)gmap.panBy(dx,dy);else if(lmap)lmap.panBy([dx,dy])},60)}
 function count(){var n=0;BOXES.forEach(function(b){if(!bkOnly||b[5])n++});
- ui('cnt').textContent=n.toLocaleString('en-US')+' boxes ('+(bkOnly?'Brooklyn':'five boroughs')+')'}
+ ui('cnt').textContent=n.toLocaleString('en-US')+' boxes'}
 
 /* ---------- Location ---------- */
 function startLocate(){
@@ -195,7 +192,7 @@ function askLocation(text){if(text)ui('askp').textContent=text;ui('ask').hidden=
 ui('askyes').onclick=function(){asked=true;ui('ask').hidden=true;findMe()};
 ui('askno').onclick=function(){ui('ask').hidden=true};
 function findMe(){
- mapTouched=false;modeTouched=false;setFollow(true);closePop();
+ mapTouched=false;setFollow(true);closePop();
  if(window.DeviceOrientationEvent&&DeviceOrientationEvent.requestPermission)DeviceOrientationEvent.requestPermission().catch(function(){});
  if(lastPos){goToMe();setFollow(false)}else showNote('Finding your location…');
  startLocate()}
@@ -203,9 +200,6 @@ function setFollow(on){followOn=on;ui('find').className=on?'on':'';ui('find').se
 function goToMe(){
  if(!lastPos||(!gmap&&!lmap)||mapTouched)return;
  var a=lastPos.coords;
- if(!modeTouched&&bkOnly){var w=world(a.latitude,a.longitude),near=null,min=Infinity;
-  spots.forEach(function(s){var d=Math.hypot(s.x-w[0],s.y-w[1]);if(d<min){min=d;near=s}});
-  if(near&&!near.bk&&min<.0001)setMode(false,true)}
  moveTo(a.latitude,a.longitude,a.accuracy<200?16:15)}
 function moveTo(lat,lng,z){
  if(gmap){gmap.setCenter({lat:lat,lng:lng});if(z)gmap.setZoom(z)}else if(lmap)lmap.setView([lat,lng],z||lmap.getZoom(),{animate:false})}
@@ -241,9 +235,6 @@ document.addEventListener('touchstart',function(e){if(e.touches.length>1&&mapEl.
 
 /* ---------- Map: Google, with a plain street map as backup ---------- */
 function mapView(){return bkOnly?[40.645,-73.945,13]:[40.705,-73.97,11]}
-function setMode(bk,stay){
- bkOnly=bk;ui('bk').className=bk?'on':'';ui('all').className=bk?'':'on';count();queueDraw();
- if(!stay){closePop();var v=mapView();moveTo(v[0],v[1],v[2])}}
 startMap=function(){
  if(gmap||fallbackStarted)return;
  try{
@@ -287,12 +278,7 @@ function item(id){return pending.get(id)||shared.get(id)}
 function isHot(id){var x=item(id);return !!(x&&x.hot&&!x.del)}
 function targetButton(id){var on=isHot(id);
  return '<button type="button" class="'+(on?'on':'')+'" aria-pressed="'+on+'" data-act="hot" data-id="'+id+'">'+(on?'Often targeted (tap to undo)':'Mark as often targeted')+'</button>'}
-function liveText(){
- var hot=new Set(),pins=0;[...shared.keys(),...pending.keys()].forEach(function(id){if(isHot(id))hot.add(id)});
- allPins().forEach(function(){pins++});
- var up=sock&&sock.readyState===1;
- ui('live').innerHTML='<span style="color:#d0111f">&#9679;</span> '+hot.size+' often targeted &nbsp;<span style="color:#6d28d9">&#9733;</span> '+pins+(pins===1?' pin':' pins')+'<br>'+
-  (!LIVE?'Saved on this phone only':up?'Live, '+onlineCount+(onlineCount===1?' person':' people')+' on the map':pending.size?'Not sent yet, reconnecting…':'Connecting to shared pins…')}
+function liveText(){}
 function allPins(){var ids=new Set([...shared.keys(),...pending.keys()].filter(function(id){return id[0]==='p'}));
  return [...ids].map(item).filter(function(x){return !x.del})}
 function change(x){pending.set(x.id,x);send(x);keep();applyShared([x.id])}
@@ -387,8 +373,6 @@ function mapTap(lat,lng){
   }).catch(function(){})}
 
 /* ---------- wire up ---------- */
-ui('bk').onclick=function(){modeTouched=true;userMoved();setMode(true)};
-ui('all').onclick=function(){modeTouched=true;userMoved();setMode(false)};
 ui('find').onclick=findMe;
 spots.forEach(setKind);count();liveText();connectLive();
 window.gm_authFailure=function(){fallback()};
