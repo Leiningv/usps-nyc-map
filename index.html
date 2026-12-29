@@ -50,7 +50,7 @@ function initG(){gReady=true;if(startMap)startMap()}
 <div id="ask" role="dialog" aria-modal="true" aria-labelledby="askh" hidden><div><h1 id="askh">Please share your location</h1>
 <p id="askp">The map needs it to show where you are and which boxes are near you.</p>
 <button id="askyes" type="button">Share my location</button><button id="askno" type="button" class="plain">Continue without it</button></div></div>
-<script src="4-data.js?v=202612271615"></script>
+<script src="4-data.js?v=202612291718"></script>
 <script>
 var ui=function(id){return document.getElementById(id)};
 var mapEl=ui('map'),gmap=null,gInfo=null,lmap=null;
@@ -269,8 +269,8 @@ startMap=function(){
 function fallback(){
  if(fallbackStarted)return;fallbackStarted=true;clearTimeout(mapTimer);clearPins();onMap.forEach(dropMark);onMap.clear();dotLayer=null;gmap=gInfo=me=meAcc=null;
  var clean=document.createElement('div');clean.id='map';clean.dataset.mapEngine='fallback';mapEl.replaceWith(clean);mapEl=clean;
- var l=document.createElement('link');l.rel='stylesheet';l.href='6-leaflet.css?v=202612271615';document.head.appendChild(l);
- var s=document.createElement('script');s.src='5-leaflet.js?v=202612271615';s.onload=initL;s.onerror=function(){showNote('The map could not load. Reload to try again.')};document.body.appendChild(s)}
+ var l=document.createElement('link');l.rel='stylesheet';l.href='6-leaflet.css?v=202612291718';document.head.appendChild(l);
+ var s=document.createElement('script');s.src='5-leaflet.js?v=202612291718';s.onload=initL;s.onerror=function(){showNote('The map could not load. Reload to try again.')};document.body.appendChild(s)}
 function initL(){
  var v=mapView();lmap=L.map(mapEl,{zoomControl:false}).setView([v[0],v[1]],v[2]);L.control.zoom({position:'bottomright'}).addTo(lmap);
  L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager_labels_under/{z}/{x}/{y}{r}.png',{maxZoom:20,attribution:'&copy; OpenStreetMap &copy; CARTO'}).addTo(lmap);
